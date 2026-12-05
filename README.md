@@ -108,15 +108,16 @@ installs the in-game module, edits the whitelist in `kaihen.ini` and each game's
 
 ### First use
 
-1. **Module and whitelist:** choose Install. kaiHEN's own module is kept as `subsdk.kaihen`.
-   Check that the page shows `[modules] attach = 0`.
-2. On the same page, tick each game DockPerf should handle with A. **Never tick the game that
-   starts Kaihen.**
-3. Reboot and run Kaihen, for `kaihen.ini` to apply.
-4. Start the game once, so DockPerf sees it, then close it.
-5. **Games:** open the game, set Mode to `docked` and choose Save. Or set it in **Default
-   settings** for every game.
-6. Start the game plugged in. **Status** and **Log** show whether the clocks are held.
+1. Start the game once, so DockPerf sees it, then close it.
+2. Open DockPerf from hbmenu. **Module and whitelist:** choose Install (kaiHEN's own module is
+   kept as `subsdk.kaihen`) and check that the page shows `[modules] attach = 0`. Then tick the
+   game with A. **Never tick the game that starts Kaihen.**
+3. **Games:** open the game, set Mode to `docked` and choose Save. Its Module row shows
+   `load (kaihen.ini)`: the same whitelist as step 2, so ticking the game in either place is
+   enough. To set every game at once, use **Default settings** instead.
+4. Reboot and run Kaihen, for `kaihen.ini` to apply.
+5. Start the game plugged in: it runs as docked. Unplug, and it goes back to handheld; plug in
+   again, and it is docked again. **Status** and **Log** show whether the clocks are held.
 
 ### Controls
 
