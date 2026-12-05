@@ -52,6 +52,19 @@ it, Civilization crashed when Kaihen started.
 The design is in [docs/DESIGN.md](docs/DESIGN.md) ([繁體中文](docs/DESIGN.zh-TW.md)); the on-console test steps are in
 [docs/TESTING.md](docs/TESTING.md).
 
+## Requirements
+
+kaiDockPerf is not standalone: it adds to a working kaiHEN setup. Before installing it you need:
+
+- **kaiHEN 20261201.1** on the SD card (`sdmc:/kaihen/`), set up as kaiHEN's own instructions say.
+  Later versions may work but are not tested.
+- **A way to start Kaihen**, such as CivSwitchFS, that you have already run successfully.
+- **hbmenu** once Kaihen runs, to open the frontend.
+- **A Switch 2 game** to use it with: only games whose program ID starts with `04` load the module.
+  Games run through KaiVesper work too (see Install).
+
+If you cannot yet start Kaihen and reach hbmenu, set that up first: this project does not cover it.
+
 ## Build
 
 Needs Docker and the `ounce-devkit` image, built from
@@ -81,8 +94,7 @@ publish the zip as a release.
 
 ## Install
 
-Needs kaiHEN 20261201.1 (the version tested; later versions may work) and a way to start it
-(CivSwitchFS, for example).
+Needs the kaiHEN setup in [Requirements](#requirements).
 
 1. Copy `dockperf.nso` to `sdmc:/kaihen/plugins/` and `dockperf-ui.nro` to `sdmc:/switch/`.
 2. Make sure `sdmc:/kaihen/config/kaihen.ini` has `attach = 0` under `[modules]`.
