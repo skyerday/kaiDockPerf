@@ -96,16 +96,66 @@ publish the zip as a release.
 
 Needs the kaiHEN setup in [Requirements](#requirements).
 
-1. Copy `dockperf.nso` to `sdmc:/kaihen/plugins/` and `dockperf-ui.nro` to `sdmc:/switch/`.
-2. Make sure `sdmc:/kaihen/config/kaihen.ini` has `attach = 0` under `[modules]`.
-3. Reboot and run Kaihen. Open DockPerf from hbmenu:
-   - **Module and whitelist:** choose Install (kaiHEN's module is kept as `subsdk.kaihen`), then
-     tick each game DockPerf should handle. Never tick the game that starts Kaihen.
-   - **Games** or **Default settings:** set the game's mode to `docked`.
-4. Reboot and run Kaihen again, for `kaihen.ini` to apply. Start the game plugged in.
+1. Copy the contents of the release zip's `sd/` folder to the root of the SD card. That puts
+   `dockperf.nso` in `sdmc:/kaihen/plugins/` and `dockperf-ui.nro` in `sdmc:/switch/`.
+2. Reboot and run Kaihen, for the backend to start.
+3. Set DockPerf up with the frontend, as the next section says.
 
-By hand instead: rename `sdmc:/kaihen/bin/attach/subsdk` to `subsdk.kaihen`, copy
-`hook/build/subsdk` in its place, and add the games to `kaihen.ini`:
+## Set up with the frontend
+
+`dockperf-ui.nro`, started from hbmenu while no game runs, is the way to set DockPerf up: it
+installs the in-game module, edits the whitelist in `kaihen.ini` and each game's settings. Use it rather than editing the files by hand.
+
+### First use
+
+1. **Module and whitelist:** choose Install. kaiHEN's own module is kept as `subsdk.kaihen`.
+   Check that the page shows `[modules] attach = 0`.
+2. On the same page, tick each game DockPerf should handle with A. **Never tick the game that
+   starts Kaihen.**
+3. Reboot and run Kaihen, for `kaihen.ini` to apply.
+4. Start the game once, so DockPerf sees it, then close it.
+5. **Games:** open the game, set Mode to `docked` and choose Save. Or set it in **Default
+   settings** for every game.
+6. Start the game plugged in. **Status** and **Log** show whether the clocks are held.
+
+### Controls
+
+Also shown at the bottom of each page.
+
+| Button | Does |
+|---|---|
+| Up / Down | Move between rows; scroll on the Module and Log pages. |
+| A | Open a page or game; on a settings row, the next value; on Save or Remove, do it; on the whitelist, tick or untick a game. |
+| Left / Right | On a settings row, the previous or next value; on Log, shift the text sideways. |
+| B | Back. In a settings page, changes not saved are dropped. |
+| X | On Log, read the log again. |
+| + | Exit, from any page. |
+
+### Pages
+
+| Page | What it does |
+|---|---|
+| Status | The backend's version and what it sees now: power, focus, clocks, SoC temperature, the hold, the module. While the app runs, the program shown is the one hbmenu runs in. |
+| Games | The games in `dockperf-seen.ini`, newest first. Names come from KaiVesper's folders by `exefs/main`'s build ID and `vesper.info`'s `title=`: a game staged for kaiHEN is found through `sdmc:/vesper/kaihen_lfs_<host ID>.cfg` and `sdmc:/kaihen/contents/<host ID>/exefs/main`, others under `sdmc:/ns2jb-modloader/contents/*/games/*/`; others take the system's title, except a KaiVesper host's program ID (its title is the host's, not the game's), which shows the program ID. |
+| A game | Its own settings, saved as `[build.<build ID>]`: mode, notify and each clock, or "default" to use `[default]`'s. Clocks offer only rates read on the console (CPU 1523.2 / 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`. The Module row adds or removes the game's program ID in `kaihen.ini` (reboot and Kaihen run to apply). |
+| Default settings | `[default]`. |
+| Module and whitelist | Installs the module the app carries (kaiHEN's file is kept as `subsdk.kaihen` the first time) or restores kaiHEN's, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
+| Log | The end of `dockperf.log`. |
+
+With the backend running, every change goes through its IPC and the backend writes
+`dockperf.ini`. Without it, the app edits `dockperf.ini` itself. If the backend speaks another
+protocol, the app only reads.
+
+## Set up by hand
+
+The frontend writes all of this. Edit the files yourself only when you cannot use it, or for what
+it does not offer: `[global]` and `[test]` in `dockperf.ini`.
+
+### The module and `kaihen.ini`
+
+Rename `sdmc:/kaihen/bin/attach/subsdk` to `subsdk.kaihen`, copy `subsdk` (the release zip's
+`module/` folder, or `hook/build/`) in its place, and add the games to
+`sdmc:/kaihen/config/kaihen.ini`:
 
 ```ini
 [modules]
@@ -120,60 +170,10 @@ attach = 1
   runs.
 - HEN keeps up to 64 game sections.
 
-| Change | Needs |
-|---|---|
-| `dockperf.ini` | Nothing for `[global]` and the profiles (read every sample). `[test]` and a profile's `mode` reach the module at the **next game launch**. |
-| The module (`bin/attach/subsdk`) | Closing and starting the game again. |
-| The backend (`dockperf.nso`) | A reboot and a Kaihen run. |
-| `kaihen.ini` (adding or removing a game) | A reboot and a Kaihen run: HEN reads it when it starts. |
+### `dockperf.ini`
 
-To go back: in the frontend choose Restore (or put `subsdk.kaihen` back as `subsdk`), and remove
-`dockperf.nso`.
-
-If a game does not start or crashes at start with the module in place, add `[test]` with
-`hook = none` to `dockperf.ini` and start it again: the module then only attaches. If it still
-fails, restore kaiHEN's module. If the game that starts Kaihen crashes when Kaihen starts,
-`kaihen.ini` lets it load the module: check `[modules] attach = 0` and that the game has no
-section with `attach = 1`.
-
-## Frontend
-
-`dockperf-ui.nro`, started from hbmenu while no game runs. A text console with these pages:
-
-| Page | What it does |
-|---|---|
-| Status | The backend's version and what it sees now: power, focus, clocks, SoC temperature, the hold, the module. While the app runs, the program shown is the one hbmenu runs in. |
-| Games | The games in `dockperf-seen.ini`, newest first. Names come from KaiVesper's folders by `exefs/main`'s build ID and `vesper.info`'s `title=`: a game staged for kaiHEN is found through `sdmc:/vesper/kaihen_lfs_<host ID>.cfg` and `sdmc:/kaihen/contents/<host ID>/exefs/main`, others under `sdmc:/ns2jb-modloader/contents/*/games/*/`; others take the system's title, except a KaiVesper host's program ID (its title is the host's, not the game's), which shows the program ID. |
-| A game | Its own settings, saved as `[build.<build ID>]`: mode, notify and each clock, or "default" to use `[default]`'s. Clocks offer only rates read on the console (CPU 1523.2 / 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`. The Module row adds or removes the game's program ID in `kaihen.ini` (reboot and Kaihen run to apply). |
-| Default settings | `[default]`. |
-| Module and whitelist | Installs the module the app carries (kaiHEN's file is kept as `subsdk.kaihen` the first time) or restores kaiHEN's, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
-| Log | The end of `dockperf.log`. |
-
-Controls, also shown at the bottom of each page:
-
-| Button | Does |
-|---|---|
-| Up / Down | Move between rows; scroll on the Module and Log pages. |
-| A | Open a page or game; on a settings row, the next value; on Save or Remove, do it; on the whitelist, tick or untick a game. |
-| Left / Right | On a settings row, the previous or next value; on Log, shift the text sideways. |
-| B | Back. In a settings page, changes not saved are dropped. |
-| X | On Log, read the log again. |
-| + | Exit, from any page. |
-
-A first use, after the backend is installed (see Install):
-
-1. **Module and whitelist:** choose Install, then tick the game. Reboot and run Kaihen.
-2. Start the game once, so DockPerf sees it, then close it.
-3. **Games:** open the game, set Mode to `docked`, choose Save.
-4. Start the game plugged in. **Status** and **Log** show whether the clocks are held.
-
-With the backend running, every change goes through its IPC and the backend writes
-`dockperf.ini`. Without it, the app edits `dockperf.ini` itself. If the backend speaks another
-protocol, the app only reads.
-
-## Settings
-
-`sdmc:/kaihen/config/dockperf.ini`. Rates are in Hz; 0 leaves the clock to the system.
+`sdmc:/kaihen/config/dockperf.ini`: the frontend's Games and Default settings pages write it. Rates
+are in Hz; 0 leaves the clock to the system.
 
 ```ini
 [global]
@@ -203,7 +203,7 @@ An exception sets only the keys it lists. A section with a bad line is ignored w
 says which line. `sdmc:/kaihen/config/dockperf-seen.ini` lists the build IDs of the games
 launched; the frontend's Games page edits their `[build.*]` sections.
 
-### `[test]`: every alternative, without replacing the backend
+#### `[test]`: every alternative, without replacing the backend
 
 Leave it out in normal use. Each key changes what the next launch does.
 
@@ -222,6 +222,26 @@ identify = ldr        ; ldr: build ID from ldr:dmnt; module: from the module's r
 force_mode = none     ; docked / handheld: report that mode whatever the power and profile.
                       ; The clocks still follow the profile and the power.
 ```
+
+### When changes apply
+
+| Change | Needs |
+|---|---|
+| `dockperf.ini` | Nothing for `[global]` and the profiles (read every sample). `[test]` and a profile's `mode` reach the module at the **next game launch**. |
+| The module (`bin/attach/subsdk`) | Closing and starting the game again. |
+| The backend (`dockperf.nso`) | A reboot and a Kaihen run. |
+| `kaihen.ini` (adding or removing a game) | A reboot and a Kaihen run: HEN reads it when it starts. |
+
+## Uninstall and troubleshooting
+
+To go back: in the frontend's **Module and whitelist** choose Restore (or put `subsdk.kaihen` back as
+`subsdk`), and remove `dockperf.nso`.
+
+If a game does not start or crashes at start with the module in place, add `[test]` with
+`hook = none` to `dockperf.ini` and start it again: the module then only attaches. If it still
+fails, restore kaiHEN's module. If the game that starts Kaihen crashes when Kaihen starts,
+`kaihen.ini` lets it load the module: check `[modules] attach = 0` and that the game has no
+section with `attach = 1`.
 
 ## Log
 
