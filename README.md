@@ -149,6 +149,24 @@ section with `attach = 1`.
 | Module and whitelist | Installs the module the app carries (kaiHEN's file is kept as `subsdk.kaihen` the first time) or restores kaiHEN's, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
 | Log | The end of `dockperf.log`. |
 
+Controls, also shown at the bottom of each page:
+
+| Button | Does |
+|---|---|
+| Up / Down | Move between rows; scroll on the Module and Log pages. |
+| A | Open a page or game; on a settings row, the next value; on Save or Remove, do it; on the whitelist, tick or untick a game. |
+| Left / Right | On a settings row, the previous or next value; on Log, shift the text sideways. |
+| B | Back. In a settings page, changes not saved are dropped. |
+| X | On Log, read the log again. |
+| + | Exit, from any page. |
+
+A first use, after the backend is installed (see Install):
+
+1. **Module and whitelist:** choose Install, then tick the game. Reboot and run Kaihen.
+2. Start the game once, so DockPerf sees it, then close it.
+3. **Games:** open the game, set Mode to `docked`, choose Save.
+4. Start the game plugged in. **Status** and **Log** show whether the clocks are held.
+
 With the backend running, every change goes through its IPC and the backend writes
 `dockperf.ini`. Without it, the app edits `dockperf.ini` itself. If the backend speaks another
 protocol, the app only reads.
