@@ -274,9 +274,9 @@ section with `attach = 1`.
   HOME and sleep, and that on battery a raised GPU or memory clock halves the CPU's real speed
   while `clkrst` still reads the rate set (why DockPerf holds the clocks only on power). No code
   is taken from it.
-- KaiVesper (GPL-2.0): the frontend reads the folders and kaiHEN staging files it writes, to name
-  the games it runs; its `console_titles.c` showed that `nsListApplicationTitle2` names Switch 2
-  titles. No code is taken from it.
+- [KaiVesper](https://github.com/Sank-kab/KaiVesper) (GPL-2.0): the frontend reads the folders and
+  kaiHEN staging files it writes, to name the games it runs; its `console_titles.c` showed that
+  `nsListApplicationTitle2` names Switch 2 titles. No code is taken from it.
 
 ## License
 
