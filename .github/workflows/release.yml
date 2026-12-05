@@ -1,0 +1,61 @@
+# Builds kaiDockPerf in the ounce-devkit image and packs the SD card zip.
+# A pushed tag v* publishes it as a GitHub release; a manual run keeps it as a workflow artifact.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # The ounce-devkit commit DockPerf was tested with (README.md, "Build"). Its install.sh still
+  # fetches the newest libounce, ouncevk and libkaihen when the image is built.
+  DEVKIT_COMMIT: 707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Build the ounce-devkit image
+        run: |
+          git clone https://github.com/ouncebrew/ounce-devkit.git "$RUNNER_TEMP/ounce-devkit"
+          git -C "$RUNNER_TEMP/ounce-devkit" checkout --detach "$DEVKIT_COMMIT"
+          docker build -t ounce-devkit:latest "$RUNNER_TEMP/ounce-devkit"
+
+      - name: Build, check and pack
+        id: pack
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=$(git describe --tags --always); fi
+          sh tools/release.sh "$version"
+          echo "zip=dist/kaiDockPerf-${version#v}.zip" >> "$GITHUB_OUTPUT"
+          echo "name=kaiDockPerf-${version#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ steps.pack.outputs.zip }}
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Copy the contents of \`sd/\` to the root of the SD card, then open DockPerf from hbmenu and
+          install the in-game module from **Module and whitelist**. See \`INSTALL.txt\` and the README.
+
+          Tested with kaiHEN 20261201.1. Built with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`, whose image
+          fetches the newest libounce, ouncevk and libkaihen when built.
+
+          **Read the disclaimer in the README before installing.** Use at your own risk.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.zip }}" \
+            --title "kaiDockPerf $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes

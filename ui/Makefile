@@ -9,6 +9,7 @@ include $(LIBOUNCE)/switch2_cpu.mk
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 TARGET := dockperf-ui
 OUT := build
+VERSION ?= 1
 MODULE := ../hook/build/subsdk
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP \
@@ -40,7 +41,7 @@ $(OUT)/$(TARGET).elf: $(OBJS)
 	$(PREFIX)gcc $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(OUT)/$(TARGET).nacp: Makefile | $(OUT)
-	$(DEVKITPRO)/tools/bin/nacptool --create "DockPerf" "kaiDockPerf" "1" $@
+	$(DEVKITPRO)/tools/bin/nacptool --create "DockPerf" "kaiDockPerf" "$(VERSION)" $@
 
 $(OUT)/$(TARGET).nro: $(OUT)/$(TARGET).elf $(OUT)/$(TARGET).nacp
 	$(DEVKITPRO)/tools/bin/elf2nro $< $@ --nacp=$(OUT)/$(TARGET).nacp

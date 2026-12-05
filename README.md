@@ -74,6 +74,11 @@ done
 sh tests/run.sh    # host checks (needs a host C compiler): backend logic, frontend file handling
 ```
 
+`sh tools/release.sh [version]` does the same from a clean build and packs
+`dist/kaiDockPerf-<version>.zip`, laid out as the SD card is. Pushing a tag `v*` has GitHub
+Actions (`.github/workflows/release.yml`) build the devkit image at commit `707bcc9`, run it and
+publish the zip as a release.
+
 ## Install
 
 Needs kaiHEN 20261201.1 (the version tested; later versions may work) and a way to start it
