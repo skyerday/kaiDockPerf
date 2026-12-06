@@ -1,6 +1,6 @@
 # DockPerf design: docked performance in plugged handheld play
 
-English | [繁體中文](DESIGN.zh-TW.md)
+English | [繁體中文](DESIGN.zh-TW.md) | [Tiếng Việt](DESIGN.vi.md)
 
 DockPerf gives Switch 2 games the performance and quality they have on the dock while the console
 is played handheld on power. It has two goals:

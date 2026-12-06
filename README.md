@@ -49,8 +49,8 @@ LayeredFS adds the module only to the games that `kaihen.ini` lets attach. DockP
 Never list the game that starts Kaihen (Civilization VII for CivSwitchFS): with the module in
 it, Civilization crashed when Kaihen started.
 
-The design is in [docs/DESIGN.md](docs/DESIGN.md) ([繁體中文](docs/DESIGN.zh-TW.md)); the on-console test steps are in
-[docs/TESTING.md](docs/TESTING.md).
+The design is in [docs/DESIGN.md](docs/DESIGN.md) ([繁體中文](docs/DESIGN.zh-TW.md),
+[Tiếng Việt](docs/DESIGN.vi.md)); the on-console test steps are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Requirements
 

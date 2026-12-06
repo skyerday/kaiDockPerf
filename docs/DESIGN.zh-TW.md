@@ -1,6 +1,6 @@
 # DockPerf 設計：插電手持享用底座效能
 
-[English](DESIGN.md) | 繁體中文
+[English](DESIGN.md) | 繁體中文 | [Tiếng Việt](DESIGN.vi.md)
 
 DockPerf 讓 Switch 2 遊戲在插電手持時，得到接底座時的效能與畫質。目標有兩個：
 
