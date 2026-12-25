@@ -29,6 +29,7 @@ jobs:
           git clone https://github.com/ouncebrew/ounce-devkit.git "$RUNNER_TEMP/ounce-devkit"
           git -C "$RUNNER_TEMP/ounce-devkit" checkout --detach "$DEVKIT_COMMIT"
           docker build -t ounce-devkit:latest "$RUNNER_TEMP/ounce-devkit"
+          sh tools/devkit-image.sh ounce-devkit:dockperf
 
       - name: Build, check and pack
         id: pack

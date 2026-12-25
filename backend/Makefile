@@ -10,8 +10,8 @@ $(error Missing $(CPU_MK). Set DEVKITPRO to an ounce-devkit installation)
 endif
 include $(CPU_MK)
 
-# The devkit's libkaihen predates ro:dmnt's application memory commands; its headers are
-# inline-only, so the reference checkout's newer ones are used. The plugin runtime is unchanged.
+# The headers are third_party/kaihen's. -lkaihen_plugin is the devkit's, so the image must have
+# the same checkout's libkaihen installed: tools/devkit-image.sh builds it.
 KAIHEN_INCLUDE ?= ../third_party/kaihen/libkaihen/include
 
 TARGET := dockperf

@@ -2,13 +2,14 @@
 # Builds the three parts in the ounce-devkit image, runs the host checks and packs a release zip
 # laid out as the SD card is. Run from anywhere:
 #   sh tools/release.sh [version]          # version defaults to the git description
-# Needs Docker, the ounce-devkit:latest image (see README.md, "Build") and a host C compiler.
+# Needs Docker, the ounce-devkit:dockperf image (sh tools/devkit-image.sh; see README.md, "Build") and a
+# host C compiler.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 version=${1:-$(git describe --tags --always --dirty)}
 version=${version#v}
-image=${DEVKIT_IMAGE:-ounce-devkit:latest}
+image=${DEVKIT_IMAGE:-ounce-devkit:dockperf}
 
 rm -rf backend/build hook/build ui/build    # a clean build, and the version in the nacp
 for d in backend hook ui; do    # ui carries hook/build/subsdk: build hook first
