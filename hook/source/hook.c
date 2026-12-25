@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // DockPerf's in-game module. It replaces kaiHEN's attach module (sdmc:/kaihen/bin/attach/subsdk),
 // which LayeredFS adds to every Switch 2 game, and first does that module's work: it gives RO the
-// game's process handle. Then it asks the DockPerf backend what to do and points the game's
+// game's process handle, and starts the core sampler and the frame counter that Status Monitor
+// reads (sampler.c, third_party/kaihen's fps.c; as attach's build/subsdk_fps). Then it asks the DockPerf backend what to do and points the game's
 // imports of nn::oe's mode queries at functions here, which report the mode the backend sets in
 // the mailbox below.
 //
@@ -13,8 +14,10 @@
 #include <switch.h>
 #include <kaihen.h>
 #include <dockperf/protocol.h>
+#include "fps.h"
+#include "sampler.h"
 
-#define MODULE_VERSION 1
+#define MODULE_VERSION 2   // 2: carries attach's core sampler and frame counter
 #define MAX_CODE_MODULES 32
 #define ELF_JUMP_SLOT 1026
 #define ELF_GLOB_DAT 1025
@@ -451,22 +454,33 @@ static Result open_ro(Handle *out)
     return rc;
 }
 
+static void connect_backend(Service *ro);
+
 __attribute__((visibility("hidden"))) void dockperfHookInit(void)
 {
     // kaiHEN's attach: RO holds the game's handle while this session stays open, which is for the
     // rest of the game's life.
-    Handle session = INVALID_HANDLE;
-    if (R_FAILED(open_ro(&session)))
-        return;
     static Service ro;
-    serviceCreate(&ro, session);
-    if (R_FAILED(kaihenAttachProcess(&ro))) {
-        serviceClose(&ro);
-        return;
+    Handle session = INVALID_HANDLE;
+    bool attached = false;
+    if (R_SUCCEEDED(open_ro(&session))) {
+        serviceCreate(&ro, session);
+        attached = R_SUCCEEDED(kaihenAttachProcess(&ro));
+        if (!attached)
+            serviceClose(&ro);
     }
+    // The rest of attach's work, whether or not RO or the backend answer, as attach does it.
+    kaihenStartCpuSampler();
+    kaihenFpsInit();
+    if (attached)
+        connect_backend(&ro);
+}
 
+/// Registers with the DockPerf backend and hooks the game's mode queries as it says.
+static void connect_backend(Service *ro)
+{
     Service hen;
-    if (R_FAILED(kaihenOpenHomebrewSession(&ro, &hen)))
+    if (R_FAILED(kaihenOpenHomebrewSession(ro, &hen)))
         return;
     HenPluginName name = { 0 };
     memcpy(name.name, DOCKPERF_PLUGIN_NAME, sizeof(DOCKPERF_PLUGIN_NAME));
@@ -503,7 +517,7 @@ __attribute__((visibility("hidden"))) void dockperfHookInit(void)
     dockperfMailbox.delivered_seq = reply.seq;
     module_flags = reply.flags;
 
-    HookContext context = { .ro = &ro, .method = reply.hook_method, .report = { .process_id = process_id,
+    HookContext context = { .ro = ro, .method = reply.hook_method, .report = { .process_id = process_id,
                                                                                   .kind = DockPerfReport_Hooks } };
     if (reply.mode != DockPerfMode_System && (module_flags & DockPerfModuleFlag_Hook)) {
         fill_hooks();
