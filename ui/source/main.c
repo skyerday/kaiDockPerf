@@ -393,15 +393,19 @@ static void draw_editor(void)
                     : "Left/Right change   A select   B back");
 }
 
-// What the installed subsdk is. Another build ID with a backup in place is an earlier DockPerf
-// build (the first install made the backup); without a backup it is kaiHEN's own module.
+// What the installed subsdk is. kaiHEN 94ad64a5+ keeps its builds beside it, so its module is
+// known by build ID. Another build ID with those builds or a backup in place is an earlier DockPerf
+// build (an install made the backup); with neither it is an earlier kaiHEN's own module.
 static const char *module_state_text(const ModuleInfo *info)
 {
     if (info->state == ModuleCurrent)
         return "this DockPerf build";
     if (info->state == ModuleMissing)
         return "missing";
-    return info->backup ? "an older DockPerf build: Install updates it" : "kaiHEN's module (DockPerf not installed)";
+    if (info->state == ModuleKaihen)
+        return "kaiHEN's module (DockPerf not installed)";
+    return info->backup || info->kaihen_builds ? "an older DockPerf build: Install updates it"
+                                               : "kaiHEN's module (DockPerf not installed)";
 }
 
 #define CANDIDATES_MAX (KAIHEN_INI_MAX_GAMES + GAMES_MAX + INSTALLED_MAX)
@@ -457,7 +461,7 @@ static void program_label(uint64_t id, char *out, unsigned size)
     snprintf(out, size, "(not played yet)");
 }
 
-#define MODULE_ACTIONS 2
+#define MODULE_ACTIONS 3   // install, restore, [modules] attach
 #define WHITELIST_ROWS 20
 
 static void draw_module(void)
@@ -470,16 +474,24 @@ static void draw_module(void)
     if (app.module.state != ModuleMissing)
         printf("            build ID %s\n", installed);
     printf("This app    build ID %s\n", carried);
-    printf("Backup      %s\n\n", app.module.backup ? "subsdk.kaihen (kaiHEN's module)" : "none");
+    printf("kaiHEN's   %s\n\n", app.module.kaihen_builds ? "subsdk_fps and subsdk_cpu beside it (kaiHEN keeps them)"
+                             : app.module.backup        ? "subsdk.kaihen (kept by DockPerf's first install)"
+                                                        : "none");
     row_marker(app.module_row == 0);
     printf("[ Install this DockPerf module ]\x1b[0m\n");
     row_marker(app.module_row == 1);
-    printf("[ Restore kaiHEN's module ]\x1b[0m\n");
+    printf("[ Restore kaiHEN's module%s ]\x1b[0m\n", app.module.kaihen_builds ? " (subsdk_fps)" : "");
     printf("\x1b[37mA module change applies when the game starts again.\x1b[0m\n\n");
 
+    // kaiHEN 94ad64a5+ loads attach into every game when kaihen.ini does not say otherwise, and
+    // DockPerf's module is attach: the whitelist below only holds with [modules] attach = 0.
+    const int setting = kaihen_ini_global_attach_setting(app.kaihen_ini);
     const int global = kaihen_ini_global_attach(app.kaihen_ini);
-    printf("Whitelist (kaihen.ini): games that load the module. [modules] attach = %d%s\n", global,
-           global ? "  \x1b[31mevery game loads it: set 0 by hand\x1b[0m" : "");
+    row_marker(app.module_row == 2);
+    printf("[ [modules] attach = %d%s ]\x1b[0m%s\n", global, setting < 0 ? " (not set: kaiHEN's default)" : "",
+           global ? "  \x1b[31mevery game loads the module, the one\n  that starts Kaihen too: A sets 0\x1b[0m"
+                  : "  only the games below");
+    printf("Whitelist (kaihen.ini): games that load the module.\n");
     static uint64_t ids[CANDIDATES_MAX];
     const unsigned count = whitelist_candidates(ids, CANDIDATES_MAX);
     if (!count)
@@ -770,6 +782,19 @@ static void module_input(u64 down)
             app.kaihen_ini = next;
             say("%s %016llX. Reboot and run Kaihen to apply.", attach ? "Added" : "Removed",
                 (unsigned long long)id);
+        } else {
+            free(next);
+            say("Could not write kaihen.ini.");
+        }
+        return;
+    }
+    if ((down & HidNpadButton_A) && app.module_row == 2) {
+        const bool attach = kaihen_ini_global_attach(app.kaihen_ini) != 1;
+        char *next = kaihen_ini_set_global_attach(app.kaihen_ini, attach);
+        if (next && write_text(KAIHEN_INI_PATH, next)) {
+            free(app.kaihen_ini);
+            app.kaihen_ini = next;
+            say("[modules] attach = %d. Reboot and run Kaihen to apply.", attach);
         } else {
             free(next);
             say("Could not write kaihen.ini.");

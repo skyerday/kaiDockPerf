@@ -27,8 +27,8 @@ static void test_kaihen_ini(void)
     // Global on: every 04 game without its own setting, and never a 01 program.
     assert(kaihen_ini_attaches("[modules]\nattach = 1\n", other));
     assert(!kaihen_ini_attaches("[modules]\nattach = 1\n", civ));
-    // A ';' inside a word is not a comment; one after a space is.
-    assert(kaihen_ini_global_attach("[modules]\nattach = 1;x\n") == 0);
+    // A ';' inside a word is not a comment; one after a space is. An invalid value is not a setting.
+    assert(kaihen_ini_global_attach_setting("[modules]\nattach = 1;x\n") == -1);
     assert(kaihen_ini_global_attach("[modules]\nattach = 1 ;x\n") == 1);
 
     // Off: the line in the game's section changes, the rest stays.
@@ -53,6 +53,25 @@ static void test_kaihen_ini(void)
                                              sb, true);
     assert(!strcmp(twice, "[game.0400ABCD12340000]\nattach = 1\n[game.0400ABCD12340000]\n"));
     assert(kaihen_ini_game_attach(twice, sb) == 1);
+
+    // No [modules] attach: HEN's default since 94ad64a5 is on, for every 04 game.
+    const char *unset = "[layeredfs]\nenabled = 1\n[game.0400ABCD12340000]\nattach = 1\n";
+    assert(kaihen_ini_global_attach_setting(unset) == -1 && kaihen_ini_global_attach(unset) == 1);
+    assert(kaihen_ini_attaches(unset, other) && !kaihen_ini_attaches(unset, civ));
+    assert(kaihen_ini_global_attach("") == 1);
+    // Global off: added as its own section when there is none, changed in place when there is.
+    char *global_off = kaihen_ini_set_global_attach(unset, false);
+    assert(!strcmp(global_off, "[layeredfs]\nenabled = 1\n[game.0400ABCD12340000]\nattach = 1\n\n[modules]\nattach = 0\n"));
+    assert(kaihen_ini_global_attach_setting(global_off) == 0 && !kaihen_ini_attaches(global_off, other));
+    assert(kaihen_ini_attaches(global_off, sb));
+    char *global_on = kaihen_ini_set_global_attach(text, true);
+    assert(!strcmp(global_on, "; kaiHEN\n[layeredfs]\nenabled = 1\n\n[modules]\nattach = 1\n\n"
+                              "[game.0400abcd12340000]\nattach = true\n"));
+    char *global_fresh = kaihen_ini_set_global_attach("", false);
+    assert(!strcmp(global_fresh, "[modules]\nattach = 0\n"));
+    free(global_off);
+    free(global_on);
+    free(global_fresh);
     free(off);
     free(added);
     free(inserted);
@@ -114,6 +133,51 @@ static void test_module(void)
     assert(info.state == ModuleOther && info.build_id[0] == 0x10 && !info.backup);
     snprintf(path, sizeof(path), "%s/subsdk.tmp", attach);
     assert(access(path, F_OK) != 0);
+}
+
+// kaiHEN 94ad64a5+: its two builds beside subsdk, and an earlier kaiHEN's module left as a backup.
+static void test_module_kaihen_builds(void)
+{
+    char attach[300], module[400], fps_path[400], cpu_path[400], backup[400];
+    snprintf(attach, sizeof(attach), "%s/attach2", dir);
+    mkdir(attach, 0777);
+    snprintf(module, sizeof(module), "%s/subsdk", attach);
+    snprintf(fps_path, sizeof(fps_path), "%s/subsdk_fps", attach);
+    snprintf(cpu_path, sizeof(cpu_path), "%s/subsdk_cpu", attach);
+    snprintf(backup, sizeof(backup), "%s/subsdk.kaihen", attach);
+    uint8_t fps[0x100], cpu[0x100], ours[0x100], stale[0x100], read_back[0x100];
+    make_nso(fps, 0x50);
+    make_nso(cpu, 0x60);
+    make_nso(ours, 0x20);
+    make_nso(stale, 0x10);
+    write_file(fps_path, fps, sizeof(fps));
+    write_file(cpu_path, cpu, sizeof(cpu));
+    write_file(module, fps, sizeof(fps));   // as kaiHEN's release installs it
+    write_file(backup, stale, sizeof(stale));
+    ModuleInfo info;
+    const char *error = NULL;
+
+    module_inspect(attach, ours + 0x40, &info);
+    assert(info.state == ModuleKaihen && info.kaihen_builds && info.backup);
+    write_file(module, cpu, sizeof(cpu));   // the frame counter switched off by hand
+    module_inspect(attach, ours + 0x40, &info);
+    assert(info.state == ModuleKaihen);
+
+    // Install: replaces subsdk, and the earlier kaiHEN's backup goes.
+    assert(module_install(attach, ours, sizeof(ours), &error));
+    module_inspect(attach, ours + 0x40, &info);
+    assert(info.state == ModuleCurrent && !info.backup && info.kaihen_builds);
+    assert(access(fps_path, F_OK) == 0 && access(cpu_path, F_OK) == 0);
+
+    // Restore: a copy of subsdk_fps, which stays; a backup left by anything else goes too.
+    write_file(backup, stale, sizeof(stale));
+    assert(module_restore(attach, &error));
+    module_inspect(attach, ours + 0x40, &info);
+    assert(info.state == ModuleKaihen && !info.backup);
+    FILE *file = fopen(module, "rb");
+    assert(file && fread(read_back, 1, sizeof(read_back), file) == sizeof(read_back));
+    fclose(file);
+    assert(!memcmp(read_back, fps, sizeof(fps)) && access(fps_path, F_OK) == 0);
 }
 
 static void test_games(void)
@@ -225,6 +289,7 @@ int main(void)
     assert(mkdtemp(dir));
     test_kaihen_ini();
     test_module();
+    test_module_kaihen_builds();
     test_games();
     test_rates();
     printf("dockperf ui host checks passed: kaihen.ini, module, games, rates.\n");

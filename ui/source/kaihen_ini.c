@@ -121,11 +121,11 @@ static SectionKind section_kind(Span name, uint64_t *program_id)
     return SectionOther;
 }
 
-int kaihen_ini_global_attach(const char *text)
+int kaihen_ini_global_attach_setting(const char *text)
 {
     const size_t length = strlen(text);
     SectionKind section = SectionNone;
-    int attach = 0;
+    int attach = -1;
     Line line;
     uint64_t id;
     for (size_t offset = 0; read_line(text, length, offset, &line); offset = line.next) {
@@ -135,6 +135,12 @@ int kaihen_ini_global_attach(const char *text)
             parse_bool(line.value, &attach);
     }
     return attach;
+}
+
+int kaihen_ini_global_attach(const char *text)
+{
+    const int setting = kaihen_ini_global_attach_setting(text);
+    return setting >= 0 ? setting : KAIHEN_INI_DEFAULT_ATTACH;
 }
 
 int kaihen_ini_game_attach(const char *text, uint64_t program_id)
@@ -230,40 +236,53 @@ static void put_text(Buffer *b, const char *text)
     put(b, text, strlen(text));
 }
 
-char *kaihen_ini_set_game_attach(const char *text, uint64_t program_id, bool attach)
+// The section whose attach a setter changes: the game's ([game.<ID>]) or the global one ([modules]).
+typedef struct {
+    SectionKind kind;
+    uint64_t program_id;
+} Target;
+
+static bool is_target(Span section, const Target *target)
+{
+    uint64_t id = 0;
+    const SectionKind kind = section_kind(section, &id);
+    return kind == target->kind && (kind != SectionGame || id == target->program_id);
+}
+
+// A copy of text with the target section's attach set: the line goes right after the header of the
+// section's first occurrence, the section's other attach lines are dropped, and the section is
+// appended when the file has none. Everything else stays as it was.
+static char *set_attach(const char *text, const Target *target, const char *header, bool attach)
 {
     const char *const setting = attach ? "attach = 1\n" : "attach = 0\n";
     const size_t length = strlen(text);
     Buffer out = { 0 };
     put(&out, "", 0);
-    bool in_game = false, written = false;
+    bool in_target = false, written = false;
     Line line;
     for (size_t offset = 0; read_line(text, length, offset, &line); offset = line.next) {
         if (line.kind == LineSection) {
-            uint64_t id = 0;
-            const bool game = section_kind(line.section, &id) == SectionGame && id == program_id;
+            const bool match = is_target(line.section, target);
             put(&out, line.whole.data, line.next - offset);
             if (line.next == length && text[length - 1] != '\n')
                 put_text(&out, "\n");
-            // The setting goes right after the header of the game's first section.
-            if (game && !written) {
+            if (match && !written) {
                 put_text(&out, setting);
                 written = true;
             }
-            in_game = game;
+            in_target = match;
             continue;
         }
-        // The game's own attach lines give way to the one written after its header.
-        if (in_game && line.kind == LineKey && equals(line.key, "attach"))
+        // The section's own attach lines give way to the one written after its header.
+        if (in_target && line.kind == LineKey && equals(line.key, "attach"))
             continue;
         put(&out, line.whole.data, line.next - offset);
     }
     if (!written) {
         if (out.size && out.data[out.size - 1] != '\n')
             put_text(&out, "\n");
-        char header[40];
-        snprintf(header, sizeof(header), "%s[game.%016llX]\n", out.size ? "\n" : "",
-                 (unsigned long long)program_id);
+        if (out.size)
+            put_text(&out, "\n");
         put_text(&out, header);
         put_text(&out, setting);
     }
@@ -272,4 +291,18 @@ char *kaihen_ini_set_game_attach(const char *text, uint64_t program_id, bool att
         return NULL;
     }
     return out.data;
+}
+
+char *kaihen_ini_set_game_attach(const char *text, uint64_t program_id, bool attach)
+{
+    const Target target = { SectionGame, program_id };
+    char header[40];
+    snprintf(header, sizeof(header), "[game.%016llX]\n", (unsigned long long)program_id);
+    return set_attach(text, &target, header, attach);
+}
+
+char *kaihen_ini_set_global_attach(const char *text, bool attach)
+{
+    const Target target = { SectionModules, 0 };
+    return set_attach(text, &target, "[modules]\n", attach);
 }
