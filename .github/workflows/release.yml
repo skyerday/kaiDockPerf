@@ -53,8 +53,9 @@ jobs:
           Copy the contents of \`sd/\` to the root of the SD card, then open DockPerf from hbmenu and
           install the in-game module from **Module and whitelist**. See \`INSTALL.txt\` and the README.
 
-          Tested with kaiHEN 20261201.1. Built with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`, whose image
-          fetches the newest libounce, ouncevk and libkaihen when built.
+          Needs kaiHEN 94ad64a5 or later, with \`[modules] attach = 0\` in kaihen.ini (see the README,
+          "Updating from kaiHEN 20261201.1"). Built against that kaiHEN (third_party/kaihen, whose
+          libkaihen is installed in the devkit image) with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`.
 
           **Read the disclaimer in the README before installing.** Use at your own risk.
           EOF

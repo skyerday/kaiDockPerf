@@ -1,7 +1,8 @@
 # On-console test, one boot
 
 Prepare the SD card as in the README's Install, with Stellar Blade's program ID (the KaiVesper host's)
-listed in `kaihen.ini`, and this `dockperf.ini`:
+listed in `kaihen.ini` and `[modules] attach = 0` written out (kaiHEN 94ad64a5's default is on),
+and this `dockperf.ini`:
 
 ```ini
 [default]
@@ -13,6 +14,8 @@ hook = log
 
 Reboot, run Kaihen, then without rebooting again:
 
+0. **kaiHEN 94ad64a5.** Kaihen starts (the game that starts it loaded no module), and
+   `sdmc:/kaihen/plugin-status.txt` lists `dockperf` as running.
 1. **Log only.** Start Stellar Blade through KaiVesper, plugged in, handheld. Play 30 s each:
    plugged, unplugged, plugged, docked, undocked. Close the game.
    - Expect `module_event=registered`, `module_event=hooks` with `done` covering at least bits 0
@@ -31,5 +34,16 @@ Reboot, run Kaihen, then without rebooting again:
    must have its `[game.<program ID>] attach = 1` section in `kaihen.ini` before the reboot.
 7. **Game reaction only:** `force_mode = docked` with the console on battery shows whether the
    game changes quality from the report alone; the clocks stay low.
+8. **Status Monitor** (if installed), with Stellar Blade running under DockPerf's module: the
+   game's cores and frame rate show, as with kaiHEN's own `subsdk_fps`.
+9. **Stop and restart** (kaiHEN 94ad64a5; needs a tool that runs `henRunPluginAction`, such as a
+   sysmodule manager, or a HEN reload). With the game running plugged in and the clocks held,
+   stop `dockperf`.
+   - Expect `hold_event=release_plugin_exit`, the module's last `mailbox_write_rc=0x00000000` with
+     `report_op=255 report_perf=255`, and `plugin_event=exit` as the last line; the game goes back
+     to handheld quality and GPU to 561 MHz. The tool reports the stop done, not
+     `PLUGIN_STILL_RUNNING`.
+   - Start it again: a new log, `module=1` is lost until the game starts again (the module
+     registers only at launch), the clocks are held again from the next sample.
 
 Copy `sdmc:/kaihen/logs/dockperf.log` and `dockperf.ini` off with OunceShell before rebooting.
