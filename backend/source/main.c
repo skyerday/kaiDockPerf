@@ -2,9 +2,10 @@
 // each sample, holds the profile's clocks in plugged handheld play, tells the in-game module what
 // mode to report, keeps dockperf.ini and the log, and serves the frontend and the module over IPC.
 //
-// Replacing this plugin needs a reboot and a Kaihen run, which often fails. So it never exits,
-// every alternative the tests may need is chosen from dockperf.ini, and a failed service call is
-// logged and retried, never fatal.
+// Every alternative the tests may need is chosen from dockperf.ini, and a failed service call is
+// logged and retried, never fatal. kaiHEN can stop or restart the plugin while the console runs (a
+// user's action, or a HEN reload): the plugin accepts HEN's request to exit, gives the clocks back,
+// sets the game's module to report the real mode and returns from main (exit_plugin).
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -126,6 +127,36 @@ static Result initialize_firmware(void)
 static Result initialize_ro(void)
 {
     return kaihenOpenProcessMemoryService(&shared.services->ro_service);
+}
+
+static void disconnect_services(Services *services)
+{
+    for (int i = 0; i < ClockCount; i++) {
+        if (services->clock[i].open)
+            clkrstCloseSession(&services->clock_session[i]);
+        services->clock[i].open = false;
+    }
+    if (services->soc_sensor.open)
+        tsSessionClose(&services->soc_session);
+    if (services->ts.open)
+        tsExit();
+    if (services->clocks.open)
+        clkrstExit();
+    if (services->ro.open)
+        serviceClose(&services->ro_service);
+    if (services->ldr.open)
+        ldrDmntExit();
+    if (services->apm.open)
+        apmExit();
+    if (services->psm.open)
+        psmExit();
+    if (services->pdm.open)
+        pdmqryExit();
+    if (services->pmdmnt.open)
+        pmdmntExit();
+    services->soc_sensor.open = services->ts.open = services->clocks.open = services->ro.open = false;
+    services->ldr.open = services->apm.open = services->psm.open = services->pdm.open = false;
+    services->pmdmnt.open = false;
 }
 
 static const PcvModuleId clock_modules[ClockCount] = { PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC };
@@ -739,7 +770,26 @@ static void save_seen(const SeenList *seen)
 
 static char discard_buffer[16384];
 
-static void run(LogSink *sink, Services *services)
+// The plugin is asked to exit: the clocks go back, and the game's module reports the real mode
+// again (it keeps the last command it was given, and would otherwise go on reporting docked).
+static void exit_plugin(FILE *log, Services *services, const ClockIo *io, HoldState *hold, MailboxLink *link,
+                        bool real_docked, u64 elapsed_ms)
+{
+    fprintf(log, "t_ms=%" PRIu64 " plugin_event=exit", (uint64_t)elapsed_ms);
+    if (hold_active(hold))
+        hold_release(log, io, hold, real_docked, "plugin_exit");
+    mutexLock(&shared.lock);
+    set_command(&shared.launch, DOCKPERF_REPORT_PASSTHROUGH, DOCKPERF_REPORT_PASSTHROUGH, 0);
+    const Launch launch = shared.launch;
+    mutexUnlock(&shared.lock);
+    if (launch.pid)
+        mailbox_sync(log, services, link, &launch, false);
+    mailbox_close(link);
+    fputc('\n', log);
+}
+
+// Runs until HEN asks the plugin to exit (exit_event signaled; INVALID_HANDLE: never).
+static void run(LogSink *sink, Services *services, Handle exit_event)
 {
     FILE *discard = fmemopen(discard_buffer, sizeof(discard_buffer), "w");
     FILE *log = sink->stage;
@@ -766,6 +816,7 @@ static void run(LogSink *sink, Services *services)
     u64 last_line_ms = 0, elapsed_ms = 0, previous_ms = 0;
     u64 last_pid = 0;
     int last_state = -1;
+    bool last_real_docked = false;
     bool relog = true;
     const u64 start_tick = armGetSystemTick();
 
@@ -862,6 +913,7 @@ static void run(LogSink *sink, Services *services)
         const bool real_known = R_SUCCEEDED(apm_rc) &&
                                 (apm_mode == ApmPerformanceMode_Normal || apm_mode == ApmPerformanceMode_Boost);
         const bool real_docked = real_known && apm_mode == ApmPerformanceMode_Boost;
+        last_real_docked = real_docked;
         if (real_known)
             fprintf(out, " apm=%d", (int)apm_mode);
         else
@@ -993,8 +1045,19 @@ static void run(LogSink *sink, Services *services)
         if (restarted)
             relog = true;
         previous_ms = elapsed_ms;
-        svcSleepThread((s64)config.global.interval_ms * 1000000);
+        const s64 wait_ns = (s64)config.global.interval_ms * 1000000;
+        const bool exiting = exit_event != INVALID_HANDLE
+                                 ? R_SUCCEEDED(svcWaitSynchronizationSingle(exit_event, wait_ns))
+                                 : (svcSleepThread(wait_ns), false);
         elapsed_ms = armTicksToNs(armGetSystemTick() - start_tick) / 1000000;
+        if (exiting) {
+            // Logged even with logging off: it is the plugin's last line.
+            exit_plugin(sink->stage, services, &io, &hold, &link, last_real_docked, elapsed_ms);
+            mutexLock(&shared.lock);
+            log_commit(sink, elapsed_ms);
+            mutexUnlock(&shared.lock);
+            return;
+        }
     }
 }
 
@@ -1078,14 +1141,34 @@ int main(void)
 
     static PluginService service;
     const Result service_rc = pluginServiceStart(&service, control, handle_command, NULL);
+    // With HEN's request to exit accepted, a stop or restart (or a HEN reload) lets the plugin give
+    // the clocks back first; without it HEN ends the plugin at once and the hold would outlast it.
+    Handle exit_event = INVALID_HANDLE;
+    const Result exit_rc = R_SUCCEEDED(service_rc) ? pluginServiceAcceptExit(&service, &exit_event) : service_rc;
+    if (R_FAILED(exit_rc))
+        exit_event = INVALID_HANDLE;
     svcSignalEvent(ready);
     if (!stage || R_FAILED(rc)) {
         // Without SD or memory there is nothing to log to; keep serving without clocks.
-        for (;;)
-            svcSleepThread(UINT64_C(3600000000000));
+        if (exit_event != INVALID_HANDLE)
+            svcWaitSynchronizationSingle(exit_event, UINT64_MAX);
+        else
+            for (;;)
+                svcSleepThread(UINT64_C(3600000000000));
+    } else {
+        if (R_FAILED(service_rc))
+            fprintf(stage, "warning=service_start_rc=0x%08" PRIx32 "\n", (uint32_t)service_rc);
+        else if (R_FAILED(exit_rc))
+            fprintf(stage, "warning=accept_exit_rc=0x%08" PRIx32 "\n", (uint32_t)exit_rc);
+        run(&sink, &services, exit_event);
     }
-    if (R_FAILED(service_rc))
-        fprintf(stage, "warning=service_start_rc=0x%08" PRIx32 "\n", (uint32_t)service_rc);
-    run(&sink, &services);
+    if (R_SUCCEEDED(service_rc))
+        pluginServiceStop(&service);    // closes exit_event
+    disconnect_services(&services);
+    if (stage)
+        fclose(stage);
+    fsdevUnmountAll();
+    fsExit();
+    pluginRuntimeExit();
     return EXIT_SUCCESS;
 }
