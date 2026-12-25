@@ -29,6 +29,8 @@
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define LEGACY_CONFIG_PATH "sdmc:/kaihen/config/sb-clockdiag.ini"
 #define LEGACY_PLUGIN_PATH "sdmc:/kaihen/plugins/sb-clockdiag.nso"
+// kaiHEN 94ad64a5+ moves a plugin's .nso into a folder of its name at boot.
+#define LEGACY_PLUGIN_FOLDER_PATH "sdmc:/kaihen/plugins/sb-clockdiag/sb-clockdiag.nso"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define NO_APPLICATION_RESULT 0x20f
 #define HEARTBEAT_MS 60000u
@@ -794,7 +796,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
     FILE *discard = fmemopen(discard_buffer, sizeof(discard_buffer), "w");
     FILE *log = sink->stage;
     fprintf(log, "schema=dockperf1 backend_version=%d protocol=%d\n", BACKEND_VERSION, DOCKPERF_PROTOCOL_VERSION);
-    if (access(LEGACY_PLUGIN_PATH, F_OK) == 0)
+    if (access(LEGACY_PLUGIN_PATH, F_OK) == 0 || access(LEGACY_PLUGIN_FOLDER_PATH, F_OK) == 0)
         fputs("warning=sb_clockdiag_plugin_present: remove it, both plugins set the clocks\n", log);
 
     static SeenList seen;
