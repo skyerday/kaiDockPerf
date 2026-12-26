@@ -15,8 +15,8 @@ kaiHEN 目前不穩定。凡是要重新載入 kaiHEN 的變更，都得重開�
 
 | 變更 | 何時生效 | 要重開機 |
 |---|---|---|
-| 後端 `kaihen/plugins/dockperf/dockperf.nso` | Kaihen 啟動時載入；kaiHEN 94ad64a5 起也可依要求重啟（`henRunPluginAction`），HEN reload 時也會重啟 | 有能重啟 plugin 的工具就不用，否則**要** |
-| `kaihen/config/kaihen.ini`（例如白名單加一個遊戲） | HEN 啟動時讀取 | **要** |
+| 後端 `kaihen/plugins/dockperf/dockperf.nso` | Kaihen 啟動時載入；kaiHEN 94ad64a5 起也可依要求重啟（`henRunPluginAction`，前端的 Plugins 頁），HEN reload 時也會重啟 | kaiHEN 94ad64a5 起不用：在 Plugins 頁重啟 |
+| `kaihen/config/kaihen.ini`（例如白名單加一個遊戲） | HEN 啟動時讀取，kaiHEN 94ad64a5 起 HEN reload 時也會重讀 | kaiHEN 94ad64a5 起不用：在 Plugins 頁重新載入 HEN；否則**要** |
 | 遊戲內模組 `kaihen/bin/attach/subsdk` | 每次啟動遊戲時從 SD 卡讀取 | 不用，重開遊戲即可 |
 | `kaihen/contents/` 的 mod、`exefs_patches/` | 每次啟動遊戲時讀取 | 不用 |
 | `dockperf.ini` | 後端每次取樣重新讀取 | 不用。但手動改檔要先關遊戲，所以實際上是下次開遊戲生效 |
@@ -332,6 +332,7 @@ libnx 的文字主控台（`consoleInit`）加按鍵選單，相依最少，ounc
 | Games | 玩過的遊戲（`dockperf-seen.ini`），最新的在前，名稱依「辨識遊戲」一節查。 |
 | 遊戲頁 | 每個欄位選「default」或自訂：模式（system / docked / handheld）、CPU/GPU/記憶體時脈、`notify`；以及是否在白名單。時脈只提供實機讀過的值（CPU 1523.2、1702.4 MHz，GPU 1007.25 MHz，記憶體 3200 MHz）或 `system`，讓鎖定時的讀回檢查能讀到寫入的值。 |
 | Module and whitelist | `bin/attach/subsdk` 是不是這版的模組（比對 build ID）、安裝、還原 kaiHEN 的模組；白名單逐遊戲切換，來源是已列入的、玩過的、已安裝的遊戲和 KaiVesper 宿主。不提供全域開關，全域 attach 打開時只顯示警告。 |
+| Plugins | kaiHEN 的 plugin 資料夾，依啟動順序列出，附各自的狀態（`henGetPluginProcess`）和 `plugin-status.txt` 的說明；啟動、停止、重啟、強制停止（`henRunPluginAction`，再用 `henGetPluginActionStatus` 追蹤結果）；切換 `flags/manual.flag`；重新載入 HEN（`henReloadFromApplication`）。對 DockPerf 自己操作時，前端會先關掉和後端的 session，完成後再重開。HEN 重新載入後，app 的所有 session 都失效，所以只提示從 HOME 關閉軟體。 |
 | Log | log 的最後幾行。 |
 
 前端只透過 IPC 改設定，後端是設定檔的唯一寫入者。後端沒在跑時，前端直接改 `dockperf.ini`。後端協定版本不同時，前端只讀不寫。

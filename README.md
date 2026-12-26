@@ -136,7 +136,8 @@ installs the in-game module, edits the whitelist in `kaihen.ini` and each game's
 3. **Games:** open the game, set Mode to `docked` and choose Save. Its Module row shows
    `load (kaihen.ini)`: the same whitelist as step 2, so ticking the game in either place is
    enough. To set every game at once, use **Default settings** instead.
-4. Reboot and run Kaihen, for `kaihen.ini` to apply.
+4. Reload HEN on the **Plugins** page (then close the software from HOME), or reboot and run
+   Kaihen, for `kaihen.ini` to apply.
 5. Start the game plugged in: it runs as docked. Unplug, and it goes back to handheld; plug in
    again, and it is docked again. **Status** and **Log** show whether the clocks are held.
 
@@ -147,11 +148,13 @@ Also shown at the bottom of each page.
 | Button | Does |
 |---|---|
 | Up / Down | Move between rows; scroll on the Module and Log pages. |
-| A | Open a page or game; on a settings row, the next value; on Save or Remove, do it; on the whitelist, tick or untick a game. |
+| A | Open a page or game; on a settings row, the next value; on Save or Remove, do it; on the whitelist, tick or untick a game; on Plugins, start or restart the plugin, or (pressed twice) reload HEN. |
 | Left / Right | On a settings row, the previous or next value; on Log, shift the text sideways. |
 | B | Back. In a settings page, changes not saved are dropped. |
-| X | On Log, read the log again. |
-| + | Exit, from any page. |
+| X | On Log, read the log again; on Plugins, stop the plugin. |
+| Y | On Plugins, switch "start at boot" (`flags/manual.flag`). |
+| R | On Plugins, end the plugin at once (force stop). |
+| + | Exit, from any page (not after a HEN reload: close the software from HOME). |
 
 ### Pages
 
@@ -162,6 +165,7 @@ Also shown at the bottom of each page.
 | A game | Its own settings, saved as `[build.<build ID>]`: mode, notify and each clock, or "default" to use `[default]`'s. Clocks offer only rates read on the console (CPU 1523.2 / 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`. The Module row adds or removes the game's program ID in `kaihen.ini` (reboot and Kaihen run to apply). |
 | Default settings | `[default]`. |
 | Module and whitelist | Installs the module the app carries or restores kaiHEN's (a copy of its `subsdk_fps`; with an earlier kaiHEN, the `subsdk.kaihen` the first install kept), sets `[modules] attach`, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
+| Plugins | kaiHEN's plugins (`sdmc:/kaihen/plugins`) in start order, each with its state from HEN, whether it starts at boot, a new `.nso` waiting, and its `plugin-status.txt` line. Starts, stops, restarts (with the `.nso` on the SD card now) and force-stops a plugin, switches its `flags/manual.flag`, and reloads HEN: kaiHEN's files in `/kaihen/bin`, `kaihen.ini` and every plugin, without a reboot. Needs kaiHEN 94ad64a5 or later. |
 | Log | The end of `dockperf.log`. |
 
 With the backend running, every change goes through its IPC and the backend writes
@@ -251,8 +255,8 @@ force_mode = none     ; docked / handheld: report that mode whatever the power a
 |---|---|
 | `dockperf.ini` | Nothing for `[global]` and the profiles (read every sample). `[test]` and a profile's `mode` reach the module at the **next game launch**. |
 | The module (`bin/attach/subsdk`) | Closing and starting the game again. |
-| The backend (`dockperf.nso`) | Restarting the plugin (kaiHEN's `henRunPluginAction`, from a tool that offers it), a HEN reload, or a reboot and a Kaihen run. On a stop or restart the backend gives the clocks back and sets the game to report the real mode before it exits. |
-| `kaihen.ini` (adding or removing a game) | A reboot and a Kaihen run: HEN reads it when it starts. |
+| The backend (`dockperf.nso`) | Restarting it on the frontend's Plugins page (or another tool that runs kaiHEN's `henRunPluginAction`), a HEN reload, or a reboot and a Kaihen run. On a stop or restart the backend gives the clocks back and sets the game to report the real mode before it exits. |
+| `kaihen.ini` (adding or removing a game) | A HEN reload (the frontend's Plugins page), or a reboot and a Kaihen run: HEN reads it when it starts. |
 
 ## Uninstall and troubleshooting
 

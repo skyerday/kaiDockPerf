@@ -36,14 +36,16 @@ Reboot, run Kaihen, then without rebooting again:
    game changes quality from the report alone; the clocks stay low.
 8. **Status Monitor** (if installed), with Stellar Blade running under DockPerf's module: the
    game's cores and frame rate show, as with kaiHEN's own `subsdk_fps`.
-9. **Stop and restart** (kaiHEN 94ad64a5; needs a tool that runs `henRunPluginAction`, such as a
-   sysmodule manager, or a HEN reload). With the game running plugged in and the clocks held,
-   stop `dockperf`.
-   - Expect `hold_event=release_plugin_exit`, the module's last `mailbox_write_rc=0x00000000` with
-     `report_op=255 report_perf=255`, and `plugin_event=exit` as the last line; the game goes back
-     to handheld quality and GPU to 561 MHz. The tool reports the stop done, not
-     `PLUGIN_STILL_RUNNING`.
-   - Start it again: a new log, `module=1` is lost until the game starts again (the module
-     registers only at launch), the clocks are held again from the next sample.
+9. **Stop and restart** (kaiHEN 94ad64a5), on the frontend's **Plugins** page, the game closed.
+   - The page lists `dockperf` as running, at boot, with `running; HEN lists its service`.
+   - X stops it: "dockperf stopped." (not "still closing"), the header says the backend is not
+     running, and the log ends with `plugin_event=exit`.
+   - A starts it: "dockperf running; HEN lists its service.", the header says the backend is
+     running again, and a new `config=loaded` line follows. Start the game: clocks held as before.
+   - Y twice: `flags/manual.flag` is created, then removed; the row says `manual`, then `start`.
+10. **HEN reload**, on the Plugins page: A twice on Reload HEN.
+   - The app says HEN reloaded, with the plugins started; close the software from HOME.
+   - Open DockPerf again: the backend runs, `sdmc:/kaihen/hen-reload.txt` has the result, and a
+     whitelist change made before the reload applies at the game's next launch.
 
 Copy `sdmc:/kaihen/logs/dockperf.log` and `dockperf.ini` off with OunceShell before rebooting.

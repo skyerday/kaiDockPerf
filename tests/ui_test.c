@@ -1,5 +1,5 @@
 // Host checks for the frontend's file handling: kaihen.ini's whitelist, the module install and
-// restore, game names from KaiVesper folders, and the clock rates offered. Run tests/run.sh.
+// restore, game names from KaiVesper folders, the clock rates offered, and the plugin folders. Run tests/run.sh.
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 #include "../ui/source/games.h"
 #include "../ui/source/kaihen_ini.h"
 #include "../ui/source/module.h"
+#include "../ui/source/plugins.h"
 #include "../ui/source/rates.h"
 
 static char dir[256];
@@ -283,6 +284,73 @@ static void test_rates(void)
     assert(!strcmp(text, "3200 MHz"));
 }
 
+static void touch(const char *path, const char *text)
+{
+    write_file(path, text, strlen(text));
+}
+
+static void test_plugins(void)
+{
+    char root[300], path[512];
+    snprintf(root, sizeof(root), "%s/plugins", dir);
+    mkdir(root, 0777);
+    const char *folders[] = { "dockperf", "Alpha", "zeta", "nonso", ".hidden", "__MACOSX", "layeredfs" };
+    for (unsigned i = 0; i < sizeof(folders) / sizeof(*folders); i++) {
+        snprintf(path, sizeof(path), "%s/%s", root, folders[i]);
+        mkdir(path, 0777);
+        if (strcmp(folders[i], "nonso")) {
+            snprintf(path, sizeof(path), "%s/%s/%s.nso", root, folders[i], folders[i]);
+            touch(path, "NSO0");
+        }
+    }
+    snprintf(path, sizeof(path), "%s/dockperf/toolbox.json", root);
+    touch(path, "{\"requires_reboot\": false, \"load_priority\": 50}");
+    snprintf(path, sizeof(path), "%s/zeta/toolbox.json", root);
+    touch(path, "{ \"load_priority\" : 10 }");
+    snprintf(path, sizeof(path), "%s/Alpha/toolbox.json", root);
+    touch(path, "{\"load_priority\": \"5\"}");   // the wrong type: the default
+    snprintf(path, sizeof(path), "%s/newone.nso", root);  // dropped in, not moved yet
+    touch(path, "NSO0");
+    snprintf(path, sizeof(path), "%s/dockperf.nso", root); // an update waiting for dockperf
+    touch(path, "NSO0");
+    snprintf(path, sizeof(path), "%s/readme.txt", root);
+    touch(path, "x");
+    const char status[] = "dockperf: running; HEN lists its service\r\n"
+                          "nonso: not started: no <name>.nso in its folder\n"
+                          "dockperfx: other\n";
+
+    assert(plugins_priority("{\"load_priority\": -3}") == -3);
+    assert(plugins_priority("{\"load_priority\": 1.5}") == PLUGIN_DEFAULT_PRIORITY);
+    assert(plugins_priority("{}") == PLUGIN_DEFAULT_PRIORITY);
+
+    PluginEntry list[PLUGINS_MAX];
+    const unsigned count = plugins_scan(root, status, list, PLUGINS_MAX);
+    // zeta (10), then priority 50 by name ignoring case: Alpha, dockperf, newone, nonso.
+    assert(count == 5);
+    assert(!strcmp(list[0].name, "zeta") && list[0].priority == 10 && list[0].has_nso);
+    assert(!strcmp(list[1].name, "Alpha") && list[1].priority == PLUGIN_DEFAULT_PRIORITY);
+    assert(!strcmp(list[2].name, "dockperf") && list[2].has_nso && list[2].pending && !list[2].manual);
+    assert(!strcmp(list[2].status, "running; HEN lists its service"));
+    assert(!strcmp(list[3].name, "newone") && list[3].pending && !list[3].has_nso);
+    assert(!strcmp(list[4].name, "nonso") && !list[4].has_nso && !strcmp(list[4].status, "not started: no <name>.nso in its folder"));
+    assert(!list[0].status[0]);
+
+    // Start at boot off and on again: flags/ is created, the flag removed.
+    const char *error = NULL;
+    assert(plugins_set_manual(root, "zeta", true, &error));
+    assert(plugins_set_manual(root, "zeta", true, &error)); // again: still there
+    snprintf(path, sizeof(path), "%s/zeta/flags/manual.flag", root);
+    assert(access(path, F_OK) == 0);
+    assert(plugins_scan(root, NULL, list, PLUGINS_MAX) == 5 && list[0].manual);
+    assert(plugins_set_manual(root, "zeta", false, &error));
+    assert(plugins_set_manual(root, "zeta", false, &error)); // already gone: fine
+    assert(access(path, F_OK) != 0);
+    assert(!plugins_set_manual(root, "missing", true, &error) && error);
+
+    // The list stops at max.
+    assert(plugins_scan(root, NULL, list, 2) == 2);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof(dir), "%s/dockperf-ui-test-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
@@ -292,6 +360,7 @@ int main(void)
     test_module_kaihen_builds();
     test_games();
     test_rates();
-    printf("dockperf ui host checks passed: kaihen.ini, module, games, rates.\n");
+    test_plugins();
+    printf("dockperf ui host checks passed: kaihen.ini, module, games, rates, plugins.\n");
     return 0;
 }

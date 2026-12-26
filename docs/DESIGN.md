@@ -23,8 +23,8 @@ most in one reboot first**, before any other concern.
 
 | Change | Applies | Reboot |
 |---|---|---|
-| The backend, `kaihen/plugins/dockperf/dockperf.nso` | Loaded when Kaihen starts; kaiHEN 94ad64a5+ also restarts it on request (`henRunPluginAction`) and on a HEN reload | No with a tool that restarts plugins, else **yes** |
-| `kaihen/config/kaihen.ini` (adding a game to the whitelist, for example) | Read when HEN starts | **Yes** |
+| The backend, `kaihen/plugins/dockperf/dockperf.nso` | Loaded when Kaihen starts; kaiHEN 94ad64a5+ also restarts it on request (`henRunPluginAction`, the frontend's Plugins page) and on a HEN reload | No with kaiHEN 94ad64a5+: restart it on the Plugins page |
+| `kaihen/config/kaihen.ini` (adding a game to the whitelist, for example) | Read when HEN starts, and at a HEN reload (kaiHEN 94ad64a5+) | No with kaiHEN 94ad64a5+: reload HEN on the Plugins page; else **yes** |
 | The in-game module, `kaihen/bin/attach/subsdk` | Read from the SD card at every game launch | No: start the game again |
 | Mods in `kaihen/contents/`, `exefs_patches/` | Read at every game launch | No |
 | `dockperf.ini` | Read again by the backend at every sample | No. Editing it by hand means closing the game first, so in practice it applies at the next launch |
@@ -415,6 +415,7 @@ homebrew can use them), planned for later.
 | Games | The games seen (`dockperf-seen.ini`), newest first, named as in "Identifying games". |
 | A game | Each key either "default" or its own value: mode (system / docked / handheld), CPU/GPU/memory rate, `notify`; and whether the game is on the whitelist. Clocks offer only rates read on the console (CPU 1523.2 and 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`, so the hold's read-back check finds the rate it wrote. |
 | Module and whitelist | Whether `bin/attach/subsdk` is this build's module (by build ID), install, restore kaiHEN's; the whitelist, toggled per game, from the games listed, seen, installed and KaiVesper's hosts. No global switch: global attach on is shown as a warning only. |
+| Plugins | kaiHEN's plugin folders in start order with each one's state (`henGetPluginProcess`) and `plugin-status.txt` line; start, stop, restart, force stop (`henRunPluginAction`, followed with `henGetPluginActionStatus`); `flags/manual.flag`; HEN reload (`henReloadFromApplication`). Acting on DockPerf itself closes the frontend's backend session first and opens it again after. After a HEN reload every session of the app is gone, so it only asks to be closed from HOME. |
 | Log | The end of the log. |
 
 The frontend changes settings only through IPC; the backend is the settings file's only writer.

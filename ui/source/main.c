@@ -1,19 +1,21 @@
 // dockperf-ui: DockPerf's frontend, a text console NRO started from hbmenu. Screens: status, the
 // games DockPerf has seen and their exceptions, [default], the in-game module and kaihen.ini's
-// whitelist, and the log. NRO and game never run together, so a change applies at the game's next
-// launch; a kaihen.ini change at the next reboot and Kaihen run.
+// whitelist, kaiHEN's plugins, and the log. NRO and game never run together, so a change applies
+// at the game's next launch; a kaihen.ini change at the next HEN reload, or reboot and Kaihen run.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <switch.h>
+#include <kaihen.h>
 
 #include "client.h"
 #include "games.h"
 #include "installed.h"
 #include "kaihen_ini.h"
 #include "module.h"
+#include "plugins.h"
 #include "rates.h"
 
 #define UI_VERSION "1"
@@ -21,6 +23,8 @@
 #define KAIHEN_INI_PATH "sdmc:/kaihen/config/kaihen.ini"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define VESPER_ROOT "sdmc:/ns2jb-modloader"
+#define PLUGINS_DIR "sdmc:/kaihen/plugins"
+#define PLUGIN_STATUS_PATH "sdmc:/kaihen/plugin-status.txt"
 // The console's size in characters, read at start; ROWS is the last row a page fills before the
 // message and key lines at the bottom.
 static int screen_columns = 80, screen_rows = 45;
@@ -30,7 +34,11 @@ static int screen_columns = 80, screen_rows = 45;
 // The module this frontend installs: hook/build/subsdk, bundled by source/module_blob.s.
 extern const uint8_t dockperf_module_start[], dockperf_module_end[];
 
-typedef enum { ScreenMenu, ScreenStatus, ScreenGames, ScreenEditor, ScreenModule, ScreenLog } Screen;
+typedef enum { ScreenMenu, ScreenStatus, ScreenGames, ScreenEditor, ScreenModule, ScreenPlugins, ScreenLog } Screen;
+#define MENU_ITEMS 6
+
+// A plugin's state when HEN did not say (an older kaiHEN, or no answer).
+#define PLUGIN_STATE_UNKNOWN 0xFFFFFFFFu
 
 // One field of a profile in the editor. For an exception, -1 means "from [default]".
 enum { FieldMode, FieldNotify, FieldCpu, FieldGpu, FieldMem, FieldCount };
@@ -61,6 +69,14 @@ static struct {
     char *kaihen_ini; // the file's text, "" when missing
     ModuleInfo module;
     int module_row, module_top;
+    PluginEntry plugins[PLUGINS_MAX];
+    u32 plugin_state[PLUGINS_MAX]; // HenPluginState, or PLUGIN_STATE_UNKNOWN
+    unsigned plugin_count;
+    Result hen_rc;                 // opening HEN's homebrew session
+    int plugin_row;
+    bool reload_armed;             // A pressed once on the reload row
+    bool hen_reloaded;             // this app's sessions are gone: close it from HOME
+    char reload_text[160];
     char log_lines[256][512];
     unsigned log_count;
     int log_top, log_left;
@@ -232,8 +248,9 @@ static void row_marker(bool selected)
 static void draw_menu(void)
 {
     header("ui " UI_VERSION);
-    static const char *const items[] = { "Status", "Games", "Default settings", "Module and whitelist", "Log" };
-    for (int i = 0; i < 5; i++) {
+    static const char *const items[MENU_ITEMS] = { "Status", "Games", "Default settings", "Module and whitelist",
+                                                   "Plugins", "Log" };
+    for (int i = 0; i < MENU_ITEMS; i++) {
         row_marker(app.menu_row == i);
         printf("%s\x1b[0m\n", items[i]);
     }
@@ -385,8 +402,8 @@ static void draw_editor(void)
            "Mode system: DockPerf changes nothing. Mode handheld: always report handheld.\n"
            "Clocks offered are the rates read on the console; system leaves a clock alone.\x1b[0m\n");
     if (!e->is_default && e->whitelist >= 0)
-        printf("\x1b[37mModule: kaihen.ini [game.%016llX]; applies after a reboot and a Kaihen run.\n"
-               "Under KaiVesper this is the host's ID: every game on that host loads the module.\n"
+        printf("\x1b[37mModule: kaihen.ini [game.%016llX]; applies at a HEN reload (Plugins) or reboot.\n"
+               "Under KaiVesper this is the host's ID: every game on the host loads the module.\n"
                "Never add the game that starts Kaihen.\x1b[0m\n",
                (unsigned long long)app.games[e->game].program_id);
     footer(e->dirty ? "Left/Right change   A select   B back (unsaved changes are dropped)"
@@ -513,8 +530,9 @@ static void draw_module(void)
     }
     if (count > (unsigned)app.module_top + WHITELIST_ROWS)
         printf("  ... %u more below\n", count - (unsigned)app.module_top - WHITELIST_ROWS);
-    printf("\n\x1b[37mA whitelist change applies after a reboot and a Kaihen run. Under KaiVesper the\n"
-           "ID is the host's: every game on it loads the module. Never add the game that starts Kaihen.\x1b[0m\n");
+    printf("\n\x1b[37mA whitelist change applies at a HEN reload (Plugins page) or a reboot.\n"
+           "Under KaiVesper the ID is the host's: every game on it loads the module.\n"
+           "Never add the game that starts Kaihen.\x1b[0m\n");
     footer("A select / toggle   B back");
 }
 
@@ -567,6 +585,95 @@ static void draw_log(void)
     footer("Up/Down scroll   Left/Right shift   X reload   B back");
 }
 
+
+//----------------------------------------------------------------------------- plugins
+
+// HEN's homebrew session, through the RO session hbloader gives the NRO (borrowed: not closed).
+static Result open_hen(Service *out)
+{
+    Service ro;
+    Result rc = kaihenGetRoSession(&ro);
+    return R_SUCCEEDED(rc) ? kaihenOpenHomebrewSession(&ro, out) : rc;
+}
+
+static HenPluginName plugin_name(const char *name)
+{
+    HenPluginName out = { 0 };
+    memcpy(out.name, name, strnlen(name, sizeof(out.name) - 1));
+    return out;
+}
+
+// The plugin folders from the SD card, and each one's state from HEN.
+static void load_plugins(void)
+{
+    char *status = read_text(PLUGIN_STATUS_PATH);
+    app.plugin_count = plugins_scan(PLUGINS_DIR, status, app.plugins, PLUGINS_MAX);
+    free(status);
+    for (unsigned i = 0; i < PLUGINS_MAX; i++)
+        app.plugin_state[i] = PLUGIN_STATE_UNKNOWN;
+    Service hen;
+    app.hen_rc = open_hen(&hen);
+    if (R_FAILED(app.hen_rc))
+        return;
+    for (unsigned i = 0; i < app.plugin_count; i++) {
+        const HenPluginName name = plugin_name(app.plugins[i].name);
+        HenPluginProcess process;
+        if (R_SUCCEEDED(henGetPluginProcess(&hen, &name, &process)))
+            app.plugin_state[i] = process.state;
+    }
+    serviceClose(&hen);
+}
+
+static const char *plugin_state_text(u32 state)
+{
+    switch (state) {
+        case HenPluginState_Stopped: return "stopped";
+        case HenPluginState_Running: return "running";
+        case HenPluginState_Unknown: return "unknown";
+        case HenPluginState_Closing: return "closing";
+        default: return "?";
+    }
+}
+
+static void draw_plugins(void)
+{
+    header("Plugins");
+    if (R_FAILED(app.hen_rc))
+        printf("\x1b[31mHEN did not answer (0x%08X): states unknown, actions unavailable.\x1b[0m\n",
+               (unsigned)app.hen_rc);
+    printf(PLUGINS_DIR ", in start order:\n\n");
+    printf("  %-28s %-9s %s\n", "Plugin", "State", "At boot");
+    if (!app.plugin_count)
+        printf("  No plugins.\n");
+    for (unsigned i = 0; i < app.plugin_count; i++) {
+        const PluginEntry *p = &app.plugins[i];
+        row_marker(app.plugin_row == (int)i);
+        printf("%-28.28s %-9s %-7s%s%s\x1b[0m\n", p->name, plugin_state_text(app.plugin_state[i]),
+               p->manual ? "manual" : "start", p->pending ? "  new .nso waiting" : "",
+               !p->has_nso && !p->pending ? "  no .nso" : "");
+        if (app.plugin_row == (int)i && p->status[0])
+            printf("\x1b[37m    at start: %.*s\x1b[0m\n", COLUMNS - 17, p->status);
+    }
+    printf("\n");
+    row_marker(app.plugin_row == (int)app.plugin_count);
+    printf("[ Reload HEN ]\x1b[0m%s\n", app.reload_armed ? "  \x1b[31mpress A again to reload\x1b[0m" : "");
+    printf("\n\x1b[37mRestart reads the .nso on the SD card now: copy a new one into its folder\n"
+           "(or into plugins/), then restart it. \"At boot\" is flags/manual.flag: a manual\n"
+           "plugin starts only from here. It applies at the next boot or HEN reload.\n"
+           "Stopping DockPerf gives the clocks back first.\n"
+           "A HEN reload loads /kaihen/bin again, reads kaihen.ini (the whitelist too) and\n"
+           "restarts every plugin not manual. Then close this software from HOME.\x1b[0m\n");
+    footer("A start/restart   X stop   R end now   Y at boot   B back");
+}
+
+static void draw_reloaded(void)
+{
+    consoleClear();
+    printf("\x1b[36mDockPerf\x1b[0m  HEN reloaded\n\n%s\n\n", app.reload_text);
+    printf("\x1b[33mThis app's sessions belonged to the old HEN, hbmenu's too.\n"
+           "Press HOME and close this software. Do not return to hbmenu.\x1b[0m\n");
+}
+
 static void draw(void)
 {
     switch (app.screen) {
@@ -575,8 +682,11 @@ static void draw(void)
         case ScreenGames: draw_games(); break;
         case ScreenEditor: draw_editor(); break;
         case ScreenModule: draw_module(); break;
+        case ScreenPlugins: draw_plugins(); break;
         case ScreenLog: draw_log(); break;
     }
+    if (app.hen_reloaded)
+        draw_reloaded();
     // The key line ends without a newline: flush it, or it waits in stdout's buffer.
     fflush(stdout);
     consoleUpdate(NULL);
@@ -704,7 +814,7 @@ static void save_editor(void)
     if (!whitelist_ok)
         say("Settings saved, but kaihen.ini could not be written.");
     else if (whitelist_changed)
-        say("Saved. Settings apply at the game's next launch; kaihen.ini after a reboot and Kaihen run.");
+        say("Saved. Applies at the game's next launch; kaihen.ini at a HEN reload or reboot.");
     else
         say("Saved. Settings apply at the game's next launch.");
     if (e->row >= editor_rows(e))
@@ -780,7 +890,7 @@ static void module_input(u64 down)
         if (next && write_text(KAIHEN_INI_PATH, next)) {
             free(app.kaihen_ini);
             app.kaihen_ini = next;
-            say("%s %016llX. Reboot and run Kaihen to apply.", attach ? "Added" : "Removed",
+            say("%s %016llX. Reload HEN (Plugins) or reboot to apply.", attach ? "Added" : "Removed",
                 (unsigned long long)id);
         } else {
             free(next);
@@ -794,7 +904,7 @@ static void module_input(u64 down)
         if (next && write_text(KAIHEN_INI_PATH, next)) {
             free(app.kaihen_ini);
             app.kaihen_ini = next;
-            say("[modules] attach = %d. Reboot and run Kaihen to apply.", attach);
+            say("[modules] attach = %d. Reload HEN (Plugins) or reboot to apply.", attach);
         } else {
             free(next);
             say("Could not write kaihen.ini.");
@@ -820,24 +930,231 @@ static void module_input(u64 down)
         app.screen = ScreenMenu;
 }
 
+
+// Waits for the plugin action HEN accepted, up to 30 s: a stop waits up to 5 s for the plugin to
+// close, a start up to 5 s for it to be ready.
+static Result follow_action(Service *hen, HenPluginActionStatus *status)
+{
+    for (int i = 0; i < 300; i++) {
+        const Result rc = henGetPluginActionStatus(hen, status);
+        if (R_FAILED(rc))
+            return rc;
+        if (status->phase == HenPluginActionPhase_Finished)
+            return status->result;
+        svcSleepThread(100000000LL);
+    }
+    return MAKERESULT(Module_Libnx, LibnxError_Timeout);
+}
+
+static void say_action(const char *name, Result rc, const HenPluginActionStatus *status)
+{
+    switch (rc) {
+        case 0:
+            switch (status->outcome) {
+                case HenPluginOutcome_Stopped: say("%s stopped.", name); return;
+                case HenPluginOutcome_Running: say("%s running.", name); return;
+                case HenPluginOutcome_Published: say("%s running; HEN lists its service.", name); return;
+                case HenPluginOutcome_NotReady: say("%s runs, but was not ready in 5 s.", name); return;
+                case HenPluginOutcome_TooManyServices: say("%s runs, but HEN's service list is full.", name); return;
+                default: say("%s: done.", name); return;
+            }
+        case KAIHEN_RESULT_PLUGIN_STILL_RUNNING:
+            say("%s is still closing after 5 s: X again waits 5 s more, R ends it now.", name);
+            return;
+        case KAIHEN_RESULT_PLUGIN_BUSY:
+            say("Another plugin action or a game launch is under way: try again.");
+            return;
+        case KAIHEN_RESULT_BAD_PLUGIN_FILE:
+            say("%s.nso is incomplete or not an NSO: the running plugin was kept.", name);
+            return;
+        case KAIHEN_RESULT_PLUGIN_EXITED:
+            say("%s exited at start, or never took its services.", name);
+            return;
+        case KAIHEN_RESULT_PLUGIN_UNKNOWN:
+            say("HEN cannot tell which process %s is: restart the console.", name);
+            return;
+        case KAIHEN_RESULT_UNKNOWN_COMMAND:
+            say("This kaiHEN cannot start or stop plugins: it needs 94ad64a5 or later.");
+            return;
+        default:
+            say("%s: failed, 0x%08X (stage %u).", name, (unsigned)rc, (unsigned)status->stage);
+            return;
+    }
+}
+
+static void plugin_action(const PluginEntry *p, HenPluginAction action)
+{
+    static const char *const verbs[] = { "", "Starting", "Stopping", "Restarting", "Ending", "Restarting" };
+    say("%s %s...", verbs[action], p->name);
+    draw();
+    // Our session with the backend ends with it: close it first, open it again after.
+    const bool self = !strcmp(p->name, DOCKPERF_PLUGIN_NAME);
+    if (self)
+        client_close(&app.client);
+    HenPluginActionStatus status = { 0 };
+    Service hen;
+    Result rc = open_hen(&hen);
+    if (R_SUCCEEDED(rc)) {
+        const HenPluginName name = plugin_name(p->name);
+        rc = henRunPluginAction(&hen, &name, action);
+        if (R_SUCCEEDED(rc))
+            rc = follow_action(&hen, &status);
+        serviceClose(&hen);
+    }
+    char name[PLUGIN_NAME_SIZE];
+    snprintf(name, sizeof(name), "%s", p->name); // load_plugins rewrites p
+    if (self) {
+        client_open(&app.client);
+        reload();
+    }
+    load_plugins();
+    say_action(name, rc, &status);
+}
+
+// Replaces HEN and RO with the files in /kaihen/bin and restarts the plugins
+// (henReloadFromApplication). On success every session this app has is gone.
+static void reload_hen(void)
+{
+    say("Reloading HEN: the plugins stop and start again...");
+    draw();
+    // RO and its services must not be used during the reload.
+    client_close(&app.client);
+    Service hen, next;
+    Result rc = open_hen(&hen);
+    if (R_SUCCEEDED(rc)) {
+        rc = henReloadFromApplication(&hen, &next);
+        if (R_FAILED(rc))
+            serviceClose(&hen);
+    }
+    if (R_FAILED(rc)) {
+        client_open(&app.client);
+        say(rc == KAIHEN_RESULT_UNKNOWN_COMMAND ? "This kaiHEN cannot reload: it needs 94ad64a5 or later."
+                                                : "Could not reload HEN: 0x%08X.", (unsigned)rc);
+        return;
+    }
+    // The new HEN answers on next once it has started; next closes when the reload fails.
+    HenReloadStatus status = { 0 };
+    Result wait = henGetReloadStatus(&next, &status);
+    for (int i = 0; R_SUCCEEDED(wait) && status.phase == HenReloadPhase_Plugins && i < 300; i++) {
+        svcSleepThread(100000000LL);
+        wait = henGetReloadStatus(&next, &status);
+    }
+    if (R_FAILED(wait) || status.phase == HenReloadPhase_Failed) {
+        // The new HEN says why when it failed itself (replacing RO); else the old one, which goes on.
+        HenReloadStatus old = status;
+        if (R_FAILED(wait))
+            henGetReloadStatus(&hen, &old);
+        serviceClose(&next);
+        serviceClose(&hen);
+        client_open(&app.client);
+        if (old.stage == HenReloadStage_ReplaceRo)
+            say("HEN reload failed replacing RO (0x%08X): restart the console.", (unsigned)old.result);
+        else
+            say("HEN reload failed at stage %u (0x%08X); the old HEN goes on.", (unsigned)old.stage,
+                (unsigned)old.result);
+        return;
+    }
+    serviceClose(&next);
+    serviceClose(&hen);
+    snprintf(app.reload_text, sizeof(app.reload_text),
+             "Reload %u since the console started: %u plugins started, %u failed.%s",
+             (unsigned)status.reload_count, (unsigned)status.plugins_started, (unsigned)status.plugins_failed,
+             status.stage == HenReloadStage_ReplaceRo && status.result ? " The old RO still runs." : "");
+    app.hen_reloaded = true;
+}
+
+static void plugins_input(u64 down)
+{
+    const int rows = (int)app.plugin_count + 1; // the plugins, then Reload HEN
+    if (app.plugin_row >= rows)
+        app.plugin_row = rows - 1;
+    if (down & (HidNpadButton_AnyUp | HidNpadButton_AnyDown | HidNpadButton_B | HidNpadButton_X |
+                HidNpadButton_Y | HidNpadButton_R))
+        app.reload_armed = false;
+    if (down & HidNpadButton_AnyUp)
+        app.plugin_row = (app.plugin_row + rows - 1) % rows;
+    if (down & HidNpadButton_AnyDown)
+        app.plugin_row = (app.plugin_row + 1) % rows;
+    if (down & HidNpadButton_B) {
+        app.screen = ScreenMenu;
+        return;
+    }
+    if (app.plugin_row == (int)app.plugin_count) {
+        if (!(down & HidNpadButton_A))
+            return;
+        if (R_FAILED(app.hen_rc)) {
+            say("HEN did not answer: cannot reload.");
+            return;
+        }
+        if (!app.reload_armed) {
+            app.reload_armed = true;
+            return;
+        }
+        app.reload_armed = false;
+        reload_hen();
+        return;
+    }
+    if (!app.plugin_count)
+        return;
+    const PluginEntry *p = &app.plugins[app.plugin_row];
+    if (down & HidNpadButton_Y) {
+        const char *error = "";
+        if (!p->has_nso && !p->pending)
+            say("%s has no .nso.", p->name);
+        else if (plugins_set_manual(PLUGINS_DIR, p->name, !p->manual, &error))
+            say("%s: %s from the next boot or HEN reload.", p->name,
+                p->manual ? "starts at boot" : "manual (started from here only)");
+        else
+            say("Failed: %s", error);
+        load_plugins();
+        return;
+    }
+    const bool running = app.plugin_state[app.plugin_row] == HenPluginState_Running ||
+                         app.plugin_state[app.plugin_row] == HenPluginState_Unknown ||
+                         app.plugin_state[app.plugin_row] == HenPluginState_Closing;
+    if (!(down & (HidNpadButton_A | HidNpadButton_X | HidNpadButton_R)))
+        return;
+    if (R_FAILED(app.hen_rc)) {
+        say("HEN did not answer: actions unavailable.");
+        return;
+    }
+    if (down & HidNpadButton_A) {
+        if (!p->has_nso && !p->pending)
+            say("%s has no .nso to start.", p->name);
+        else
+            plugin_action(p, running ? HenPluginAction_Restart : HenPluginAction_Start);
+    } else if (down & HidNpadButton_X) {
+        plugin_action(p, HenPluginAction_Stop);
+    } else {
+        plugin_action(p, HenPluginAction_ForceStop);
+    }
+}
+
 static void input(u64 down)
 {
+    if (app.hen_reloaded)
+        return; // nothing works with the old HEN's sessions: only HOME
     if (down)
         app.message[0] = '\0';
     switch (app.screen) {
         case ScreenMenu:
             if (down & HidNpadButton_AnyUp)
-                app.menu_row = (app.menu_row + 4) % 5;
+                app.menu_row = (app.menu_row + MENU_ITEMS - 1) % MENU_ITEMS;
             if (down & HidNpadButton_AnyDown)
-                app.menu_row = (app.menu_row + 1) % 5;
+                app.menu_row = (app.menu_row + 1) % MENU_ITEMS;
             if (down & HidNpadButton_A) {
-                static const Screen targets[] = { ScreenStatus, ScreenGames, ScreenEditor, ScreenModule, ScreenLog };
+                static const Screen targets[MENU_ITEMS] = { ScreenStatus, ScreenGames, ScreenEditor, ScreenModule,
+                                                            ScreenPlugins, ScreenLog };
                 if (targets[app.menu_row] == ScreenEditor)
                     open_editor(-1);
                 else
                     app.screen = targets[app.menu_row];
                 if (app.screen == ScreenLog)
                     load_log();
+                if (app.screen == ScreenPlugins) {
+                    app.reload_armed = false;
+                    load_plugins();
+                }
             }
             break;
         case ScreenStatus:
@@ -856,6 +1173,7 @@ static void input(u64 down)
             break;
         case ScreenEditor: editor_input(down); break;
         case ScreenModule: module_input(down); break;
+        case ScreenPlugins: plugins_input(down); break;
         case ScreenLog: {
             const int visible = ROWS - 5;
             const int bottom = app.log_count > (unsigned)visible ? (int)app.log_count - visible : 0;
@@ -894,7 +1212,8 @@ int main(void)
     while (appletMainLoop()) {
         padUpdate(&pad);
         const u64 down = padGetButtonsDown(&pad);
-        if (down & HidNpadButton_Plus)
+        // After a HEN reload the app must close from HOME, not back to hbmenu (whose sessions are gone).
+        if ((down & HidNpadButton_Plus) && !app.hen_reloaded)
             break;
         input(down);
         const u64 now = armGetSystemTick();
@@ -906,7 +1225,8 @@ int main(void)
         }
         svcSleepThread(16 * 1000000LL);
     }
-    client_close(&app.client);
+    if (!app.hen_reloaded)
+        client_close(&app.client);
     free(app.kaihen_ini);
     consoleExit(NULL);
     return 0;
