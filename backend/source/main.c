@@ -1112,8 +1112,13 @@ static void migrate(FILE *log)
 
 static char stage_buffer[LOG_STAGE_SIZE];
 
-int main(void)
+// kaiHEN 1.0.0+ starts plugins on all cores under a program whose main thread has an 8 KiB stack:
+// config_parse alone needs 6 KiB, so the plugin runs on a stack of its own.
+#define PLUGIN_STACK_SIZE 0x10000
+
+static int plugin_main(void *context)
 {
+    (void)context;
     Handle ready = INVALID_HANDLE, control = INVALID_HANDLE;
     Result rc = pluginRuntimeInitializeWithService(&ready, &control);
     if (R_FAILED(rc))
@@ -1173,4 +1178,9 @@ int main(void)
     fsExit();
     pluginRuntimeExit();
     return EXIT_SUCCESS;
+}
+
+int main(void)
+{
+    return pluginRunWithStack(plugin_main, NULL, PLUGIN_STACK_SIZE);
 }
