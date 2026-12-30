@@ -40,11 +40,11 @@ Copy the contents of sd/ to the root of the SD card:
 Then open DockPerf from hbmenu and use "Module and whitelist" to install the in-game module.
 module/subsdk is the same module, for installing by hand: see README.md, "Install".
 
-Needs kaiHEN 1.0.0 or later (built against it; not yet tested on the console), with
+Needs kaiHEN 1.0.0 or later (tested on the console with 1.0.0), with
 [modules] attach = 0 in sdmc:/kaihen/config/kaihen.ini: kaiHEN's default is 1, and then every
-game loads the module. Updating from an earlier kaiHEN: see README.md, "Updating from an
-earlier kaiHEN"; install the module again, and remove sdmc:/kaihen/plugins/dockperf.nso if it is still there (kaiHEN moves
-it into plugins/dockperf/ at boot, replacing the new one).
+game loads the module. Updating from DockPerf 0.2.1: follow README.md, "Updating from
+DockPerf 0.2.1"; install the module again, and remove sdmc:/kaihen/plugins/dockperf.nso if it
+is still there (kaiHEN moves it into plugins/dockperf/ at boot, replacing the new one).
 
 Read the disclaimer in README.md first.
 EOF

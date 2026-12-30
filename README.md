@@ -62,9 +62,7 @@ The design is in [docs/DESIGN.md](docs/DESIGN.md) ([繁體中文](docs/DESIGN.zh
 kaiDockPerf is not standalone: it adds to a working kaiHEN setup. Before installing it you need:
 
 - **kaiHEN 1.0.0 or later** on the SD card (`sdmc:/kaihen/`), set up as kaiHEN's own instructions
-  say. This version of DockPerf has been built and host-tested against it, **not yet tested on the
-  console**; the previous one was tested on the console with kaiHEN 94ad64a5, a commit from before
-  1.0.0.
+  say. This version of DockPerf was tested on the console with it.
 - **A way to start Kaihen**, such as CivSwitchFS, that you have already run successfully.
 - **hbmenu** once Kaihen runs, to open the frontend.
 - **A Switch 2 game** to use it with: DockPerf handles only games whose program ID starts with `04`.
@@ -111,20 +109,32 @@ Needs the kaiHEN setup in [Requirements](#requirements).
 2. Reboot and run Kaihen, for the backend to start.
 3. Set DockPerf up with the frontend, as the next section says.
 
-### Updating from an earlier kaiHEN
+### Updating from DockPerf 0.2.1
 
-- **Before the first boot of the new kaiHEN**, make sure `kaihen.ini` has `[modules] attach = 0`
-  (the frontend's Module page sets it). Without it every game, the one that starts Kaihen too,
-  loads the module.
-- Update the DockPerf plugin together with kaiHEN. kaiHEN 1.0.0 still starts one built before it, but
-  only after a first attempt that fails.
-- Installing the new kaiHEN puts its own module back as `bin/attach/subsdk`. Install DockPerf's
-  module again from the frontend, which keeps the new kaiHEN's as `subsdk.kaihen`.
-- From 94ad64a5: `subsdk_fps` and `subsdk_cpu` in `sdmc:/kaihen/bin/attach/` are no longer used. They
-  do no harm and can be deleted once `subsdk` is kaiHEN 1.0.0's or `subsdk.kaihen` exists.
-- From 20261201.1: remove `sdmc:/kaihen/plugins/dockperf.nso` if it is still there. kaiHEN now moves
-  a plugin left directly in `plugins/` into its folder at boot, and the old file would replace the
-  new one.
+0.2.1 was made for kaiHEN 20261201.1. This version needs kaiHEN 1.0.0, so update both, in this order.
+Your settings (`dockperf.ini`), the list of games seen and the whitelist in `kaihen.ini` are kept.
+
+1. **Back up** `sdmc:/kaihen/` (its `contents/` folder can be left out) and `sdmc:/switch/`.
+2. **Set `[modules] attach = 0` in `sdmc:/kaihen/config/kaihen.ini`, before the first boot of the new
+   kaiHEN.** kaiHEN's default was off and is now on: without that line every game, the one that starts
+   Kaihen too, loads the module. Keep your `[game.<program ID>]` sections.
+3. Install kaiHEN 1.0.0 over the old one, as its own instructions say. If you start Kaihen with
+   CivSwitchFS, `bootstrap.bin` also goes to `sdmc:/kaihen/bin/bootstrap.bin`.
+4. Delete the old plugin, `sdmc:/kaihen/plugins/dockperf.nso`. The plugin now has a folder of its own,
+   and at boot kaiHEN would move the old file into it, over the new one.
+5. Copy the contents of the release zip's `sd/` folder to the root of the SD card.
+6. Reboot fully and start Kaihen.
+7. Open DockPerf and, in **Module and whitelist**, choose **Install** again: installing kaiHEN put its
+   own module back. The page then says `this DockPerf build` and `kept as subsdk.kaihen`, and
+   `[modules] attach = 0` is not red.
+
+New since 0.2.1: the **Plugins** page, which restarts plugins and reloads HEN, so a `kaihen.ini`
+change or a new plugin no longer needs a reboot.
+
+### Updating from a build for kaiHEN 94ad64a5
+
+The same steps, without step 4. `subsdk_fps` and `subsdk_cpu` in `sdmc:/kaihen/bin/attach/` are no
+longer used: delete them once kaiHEN 1.0.0 is installed.
 
 ## Set up with the frontend
 

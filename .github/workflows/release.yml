@@ -54,7 +54,7 @@ jobs:
           install the in-game module from **Module and whitelist**. See \`INSTALL.txt\` and the README.
 
           Needs kaiHEN 1.0.0 or later, with \`[modules] attach = 0\` in kaihen.ini (see the README,
-          "Updating from an earlier kaiHEN"). Built against that kaiHEN (third_party/kaihen, whose
+          "Updating from DockPerf 0.2.1"). Built against that kaiHEN (third_party/kaihen, whose
           libkaihen is installed in the devkit image) with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`.
 
           **Read the disclaimer in the README before installing.** Use at your own risk.
