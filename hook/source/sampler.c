@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// From kaiHEN's attach module (third_party/kaihen/attach/source/attach.c, GPL-2.0-only): its core
-// sampler, unchanged but for kaihenStartCpuSampler being visible to hook.c and kaihenFpsPoll being
-// called always (DockPerf's module is always built with the frame counter, fps.c). Keep it in step
-// with that file when third_party/kaihen moves. The blocks Status Monitor reads, kaihenBlocks, are
+// From kaiHEN's attach module at 94ad64a5 (attach/source/attach.c, GPL-2.0-only): its core sampler,
+// unchanged but for kaihenStartCpuSampler being visible to hook.c and kaihenFpsPoll being called
+// always (DockPerf's module is always built with the frame counter, fps.c). kaiHEN 1.0.0 removed
+// both; versions of Status Monitor from before it read them. The blocks Status Monitor reads, kaihenBlocks, are
 // defined here, first in the module's data (hook.ld).
 #include <switch/types.h>
 #include <switch/result.h>

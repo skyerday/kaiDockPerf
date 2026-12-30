@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // DockPerf's in-game module. It replaces kaiHEN's attach module (sdmc:/kaihen/bin/attach/subsdk),
-// which LayeredFS adds to every Switch 2 game, and first does that module's work: it gives RO the
-// game's process handle, and starts the core sampler and the frame counter that Status Monitor
-// reads (sampler.c, third_party/kaihen's fps.c; as attach's build/subsdk_fps). Then it asks the DockPerf backend what to do and points the game's
-// imports of nn::oe's mode queries at functions here, which report the mode the backend sets in
+// which LayeredFS adds to games, and first does that module's work: it gives RO the game's process
+// handle. It also starts the core sampler and the frame counter that kaiHEN's module had before
+// 1.0.0, for the versions of Status Monitor that read them (sampler.c, fps.c). Then it asks the
+// DockPerf backend what to do and points the game's imports of nn::oe's mode queries at functions here, which report the mode the backend sets in
 // the mailbox below.
 //
 // rtld runs dockperfHookInit (DT_INIT) after relocating the game's modules, before the game's
