@@ -410,19 +410,14 @@ static void draw_editor(void)
                     : "Left/Right change   A select   B back");
 }
 
-// What the installed subsdk is. kaiHEN 94ad64a5+ keeps its builds beside it, so its module is
-// known by build ID. Another build ID with those builds or a backup in place is an earlier DockPerf
-// build (an install made the backup); with neither it is an earlier kaiHEN's own module.
 static const char *module_state_text(const ModuleInfo *info)
 {
-    if (info->state == ModuleCurrent)
-        return "this DockPerf build";
-    if (info->state == ModuleMissing)
-        return "missing";
-    if (info->state == ModuleKaihen)
-        return "kaiHEN's module (DockPerf not installed)";
-    return info->backup || info->kaihen_builds ? "an older DockPerf build: Install updates it"
-                                               : "kaiHEN's module (DockPerf not installed)";
+    switch (info->state) {
+        case ModuleCurrent: return "this DockPerf build";
+        case ModuleDockPerf: return "another DockPerf build: Install replaces it";
+        case ModuleKaihen: return "kaiHEN's module (DockPerf not installed)";
+        default: return "missing";
+    }
 }
 
 #define CANDIDATES_MAX (KAIHEN_INI_MAX_GAMES + GAMES_MAX + INSTALLED_MAX)
@@ -491,16 +486,17 @@ static void draw_module(void)
     if (app.module.state != ModuleMissing)
         printf("            build ID %s\n", installed);
     printf("This app    build ID %s\n", carried);
-    printf("kaiHEN's   %s\n\n", app.module.kaihen_builds ? "subsdk_fps and subsdk_cpu beside it (kaiHEN keeps them)"
-                             : app.module.backup        ? "subsdk.kaihen (kept by DockPerf's first install)"
-                                                        : "none");
+    printf("kaiHEN's    %s\n\n", app.module.state == ModuleKaihen ? "installed"
+                              : app.module.backup              ? "kept as subsdk.kaihen"
+                              : app.module.old_build           ? "subsdk_fps (from a kaiHEN before 1.0.0)"
+                                                               : "none kept");
     row_marker(app.module_row == 0);
     printf("[ Install this DockPerf module ]\x1b[0m\n");
     row_marker(app.module_row == 1);
-    printf("[ Restore kaiHEN's module%s ]\x1b[0m\n", app.module.kaihen_builds ? " (subsdk_fps)" : "");
+    printf("[ Restore kaiHEN's module ]\x1b[0m\n");
     printf("\x1b[37mA module change applies when the game starts again.\x1b[0m\n\n");
 
-    // kaiHEN 94ad64a5+ loads attach into every game when kaihen.ini does not say otherwise, and
+    // kaiHEN loads attach into every game when kaihen.ini does not say otherwise, and
     // DockPerf's module is attach: the whitelist below only holds with [modules] attach = 0.
     const int setting = kaihen_ini_global_attach_setting(app.kaihen_ini);
     const int global = kaihen_ini_global_attach(app.kaihen_ini);

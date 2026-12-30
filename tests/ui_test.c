@@ -17,7 +17,7 @@ static char dir[256];
 
 static void test_kaihen_ini(void)
 {
-    const uint64_t sb = 0x0400ABCD12340000ull, other = 0x0400000000016000ull, civ = 0x0100ABCD56780000ull;
+    const uint64_t sb = 0x0400ABCD12340000ull, other = 0x0400000000016000ull, sw1 = 0x0100ABCD56780000ull;
     const char *text = "; kaiHEN\n[layeredfs]\nenabled = 1\n\n[modules]\nattach = 0 ; off\n\n"
                        "[game.0400abcd12340000]\nattach = true\n";
     assert(kaihen_ini_global_attach(text) == 0);
@@ -25,9 +25,12 @@ static void test_kaihen_ini(void)
     assert(kaihen_ini_attaches(text, sb) && !kaihen_ini_attaches(text, other));
     uint64_t ids[4];
     assert(kaihen_ini_attached_games(text, ids, 4) == 1 && ids[0] == sb);
-    // Global on: every 04 game without its own setting, and never a 01 program.
+    // Global on: every game without its own setting, of both consoles, and never a system program.
     assert(kaihen_ini_attaches("[modules]\nattach = 1\n", other));
-    assert(!kaihen_ini_attaches("[modules]\nattach = 1\n", civ));
+    assert(kaihen_ini_attaches("[modules]\nattach = 1\n", sw1));
+    assert(!kaihen_ini_attaches("[modules]\nattach = 1\n", 0x010000000000100Dull));
+    assert(!kaihen_ini_attaches("[modules]\nattach = 1\n", 0x0400000000000012ull));
+    assert(!kaihen_ini_attaches("[modules]\nattach = 1\n", 0x0500ABCD56780000ull));
     // A ';' inside a word is not a comment; one after a space is. An invalid value is not a setting.
     assert(kaihen_ini_global_attach_setting("[modules]\nattach = 1;x\n") == -1);
     assert(kaihen_ini_global_attach("[modules]\nattach = 1 ;x\n") == 1);
@@ -55,10 +58,10 @@ static void test_kaihen_ini(void)
     assert(!strcmp(twice, "[game.0400ABCD12340000]\nattach = 1\n[game.0400ABCD12340000]\n"));
     assert(kaihen_ini_game_attach(twice, sb) == 1);
 
-    // No [modules] attach: HEN's default since 94ad64a5 is on, for every 04 game.
+    // No [modules] attach: HEN's default since 94ad64a5 is on, for every game.
     const char *unset = "[layeredfs]\nenabled = 1\n[game.0400ABCD12340000]\nattach = 1\n";
     assert(kaihen_ini_global_attach_setting(unset) == -1 && kaihen_ini_global_attach(unset) == 1);
-    assert(kaihen_ini_attaches(unset, other) && !kaihen_ini_attaches(unset, civ));
+    assert(kaihen_ini_attaches(unset, other) && kaihen_ini_attaches(unset, sw1));
     assert(kaihen_ini_global_attach("") == 1);
     // Global off: added as its own section when there is none, changed in place when there is.
     char *global_off = kaihen_ini_set_global_attach(unset, false);
@@ -89,24 +92,39 @@ static void write_file(const char *path, const void *data, size_t size)
     fclose(file);
 }
 
-// An NSO header with build ID bytes starting at value.
-static void make_nso(uint8_t *out, uint8_t value)
+// An NSO header with build ID bytes starting at value; a DockPerf build has the plugin's name in it.
+static void make_nso(uint8_t *out, uint8_t value, bool dockperf)
 {
     memset(out, 0, 0x100);
     memcpy(out, "NSO0", 4);
     for (int i = 0; i < 16; i++)
         out[0x40 + i] = (uint8_t)(value + i);
+    if (dockperf)
+        memcpy(out + 0x100 - 8, "dockperf", 8);     // at the very end of the file
+}
+
+static void assert_module(const char *path, const uint8_t *expected)
+{
+    uint8_t read_back[0x100];
+    FILE *file = fopen(path, "rb");
+    assert(file && fread(read_back, 1, sizeof(read_back), file) == sizeof(read_back));
+    fclose(file);
+    assert(!memcmp(read_back, expected, sizeof(read_back)));
 }
 
 static void test_module(void)
 {
-    char attach[300], path[400];
+    char attach[300], module[400], backup[400], temp[400];
     snprintf(attach, sizeof(attach), "%s/attach", dir);
     mkdir(attach, 0777);
-    uint8_t kaihen[0x100], ours[0x100], older[0x100];
-    make_nso(kaihen, 0x10);
-    make_nso(ours, 0x20);
-    make_nso(older, 0x30);
+    snprintf(module, sizeof(module), "%s/subsdk", attach);
+    snprintf(backup, sizeof(backup), "%s/subsdk.kaihen", attach);
+    snprintf(temp, sizeof(temp), "%s/subsdk.tmp", attach);
+    uint8_t kaihen[0x100], newer_kaihen[0x100], ours[0x100], older[0x100];
+    make_nso(kaihen, 0x10, false);
+    make_nso(newer_kaihen, 0x18, false);
+    make_nso(ours, 0x20, true);
+    make_nso(older, 0x30, true);
     ModuleInfo info;
     const char *error = NULL;
 
@@ -115,70 +133,74 @@ static void test_module(void)
     assert(!module_restore(attach, &error) && error);
 
     // First install: kaiHEN's module becomes the backup.
-    snprintf(path, sizeof(path), "%s/subsdk", attach);
-    write_file(path, kaihen, sizeof(kaihen));
+    write_file(module, kaihen, sizeof(kaihen));
     module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleOther && info.build_id[0] == 0x10);
+    assert(info.state == ModuleKaihen && info.build_id[0] == 0x10);
+    assert(module_install(attach, older, sizeof(older), &error));
+    module_inspect(attach, ours + 0x40, &info);
+    assert(info.state == ModuleDockPerf && info.build_id[0] == 0x30 && info.backup);
+
+    // A later install replaces the DockPerf build and keeps kaiHEN's backup.
     assert(module_install(attach, ours, sizeof(ours), &error));
     module_inspect(attach, ours + 0x40, &info);
     assert(info.state == ModuleCurrent && info.backup);
+    assert_module(backup, kaihen);
 
-    // A later install replaces the DockPerf build and keeps kaiHEN's backup.
-    assert(module_install(attach, older, sizeof(older), &error));
+    // A kaiHEN update puts its module over DockPerf's: Restore leaves it alone, the older backup
+    // does not come back, and the next install keeps the new one.
+    write_file(module, newer_kaihen, sizeof(newer_kaihen));
     module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleOther && info.build_id[0] == 0x30 && info.backup);
+    assert(info.state == ModuleKaihen && info.backup);
+    assert(module_restore(attach, &error));
+    assert_module(module, newer_kaihen);
+    assert(module_install(attach, ours, sizeof(ours), &error));
+    assert_module(module, ours);
+    assert_module(backup, newer_kaihen);
 
     // Restore: kaiHEN's module is back, no backup left.
     assert(module_restore(attach, &error));
+    assert_module(module, newer_kaihen);
     module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleOther && info.build_id[0] == 0x10 && !info.backup);
-    snprintf(path, sizeof(path), "%s/subsdk.tmp", attach);
-    assert(access(path, F_OK) != 0);
+    assert(info.state == ModuleKaihen && !info.backup);
+    assert(access(temp, F_OK) != 0);
 }
 
-// kaiHEN 94ad64a5+: its two builds beside subsdk, and an earlier kaiHEN's module left as a backup.
-static void test_module_kaihen_builds(void)
+// An SD card that had kaiHEN 94ad64a5: its subsdk_fps is still there, and DockPerf's install of then
+// kept no backup.
+static void test_module_old_build(void)
 {
-    char attach[300], module[400], fps_path[400], cpu_path[400], backup[400];
+    char attach[300], module[400], fps_path[400], backup[400];
     snprintf(attach, sizeof(attach), "%s/attach2", dir);
     mkdir(attach, 0777);
     snprintf(module, sizeof(module), "%s/subsdk", attach);
     snprintf(fps_path, sizeof(fps_path), "%s/subsdk_fps", attach);
-    snprintf(cpu_path, sizeof(cpu_path), "%s/subsdk_cpu", attach);
     snprintf(backup, sizeof(backup), "%s/subsdk.kaihen", attach);
-    uint8_t fps[0x100], cpu[0x100], ours[0x100], stale[0x100], read_back[0x100];
-    make_nso(fps, 0x50);
-    make_nso(cpu, 0x60);
-    make_nso(ours, 0x20);
-    make_nso(stale, 0x10);
+    uint8_t fps[0x100], kaihen[0x100], ours[0x100], older[0x100];
+    make_nso(fps, 0x50, false);
+    make_nso(kaihen, 0x10, false);
+    make_nso(ours, 0x20, true);
+    make_nso(older, 0x30, true);
     write_file(fps_path, fps, sizeof(fps));
-    write_file(cpu_path, cpu, sizeof(cpu));
-    write_file(module, fps, sizeof(fps));   // as kaiHEN's release installs it
-    write_file(backup, stale, sizeof(stale));
+    write_file(module, older, sizeof(older));
     ModuleInfo info;
     const char *error = NULL;
 
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen && info.kaihen_builds && info.backup);
-    write_file(module, cpu, sizeof(cpu));   // the frame counter switched off by hand
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen);
-
-    // Install: replaces subsdk, and the earlier kaiHEN's backup goes.
+    // Without a kaiHEN update: subsdk_fps is what there is to restore, and it stays.
     assert(module_install(attach, ours, sizeof(ours), &error));
     module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleCurrent && !info.backup && info.kaihen_builds);
-    assert(access(fps_path, F_OK) == 0 && access(cpu_path, F_OK) == 0);
-
-    // Restore: a copy of subsdk_fps, which stays; a backup left by anything else goes too.
-    write_file(backup, stale, sizeof(stale));
+    assert(info.state == ModuleCurrent && !info.backup && info.old_build);
     assert(module_restore(attach, &error));
+    assert_module(module, fps);
+    assert_module(fps_path, fps);
+
+    // Updated to 1.0.0: its module is the one kept and restored, not the stale subsdk_fps.
+    write_file(module, kaihen, sizeof(kaihen));
     module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen && !info.backup);
-    FILE *file = fopen(module, "rb");
-    assert(file && fread(read_back, 1, sizeof(read_back), file) == sizeof(read_back));
-    fclose(file);
-    assert(!memcmp(read_back, fps, sizeof(fps)) && access(fps_path, F_OK) == 0);
+    assert(info.state == ModuleKaihen);
+    assert(module_install(attach, ours, sizeof(ours), &error));
+    assert_module(backup, kaihen);
+    assert(module_restore(attach, &error));
+    assert_module(module, kaihen);
 }
 
 static void test_games(void)
@@ -200,7 +222,7 @@ static void test_games(void)
         snprintf(path, sizeof(path), "%s/contents/0100ABCD9ABC0000/games/%s/exefs", root, folders[i]);
         mkdir(path, 0777);
         uint8_t nso[0x100];
-        make_nso(nso, (uint8_t)(0x40 + i * 0x10));
+        make_nso(nso, (uint8_t)(0x40 + i * 0x10), false);
         snprintf(path, sizeof(path), "%s/contents/0100ABCD9ABC0000/games/%s/exefs/main", root, folders[i]);
         write_file(path, nso, sizeof(nso));
     }
@@ -239,7 +261,7 @@ static void test_games(void)
         snprintf(path, sizeof(path), "%s/%s/exefs", contents, hosts[i]);
         mkdir(path, 0777);
         uint8_t nso[0x100];
-        make_nso(nso, (uint8_t)(0x60 + i * 0x10));
+        make_nso(nso, (uint8_t)(0x60 + i * 0x10), false);
         snprintf(path, sizeof(path), "%s/%s/exefs/main", contents, hosts[i]);
         write_file(path, nso, sizeof(nso));
     }
@@ -357,7 +379,7 @@ int main(void)
     assert(mkdtemp(dir));
     test_kaihen_ini();
     test_module();
-    test_module_kaihen_builds();
+    test_module_old_build();
     test_games();
     test_rates();
     test_plugins();

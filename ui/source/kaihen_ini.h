@@ -18,8 +18,8 @@ int kaihen_ini_global_attach_setting(const char *text);
 int kaihen_ini_global_attach(const char *text);
 // The game's own attach: 1 or 0, -1 when no [game.<ID>] section sets it.
 int kaihen_ini_game_attach(const char *text, uint64_t program_id);
-// Whether LayeredFS adds the module to this game: its own setting, else the global one. Only
-// programs whose ID starts with 04 (Switch 2 games) ever get it.
+// Whether LayeredFS adds the module to this game: its own setting, else the global one. Games
+// of both consoles get it since kaiHEN 1.0.0 (program IDs 04 and 01), system programs never.
 bool kaihen_ini_attaches(const char *text, uint64_t program_id);
 // The program IDs whose own section sets attach = 1, in file order. Returns how many.
 unsigned kaihen_ini_attached_games(const char *text, uint64_t *out, unsigned max);
