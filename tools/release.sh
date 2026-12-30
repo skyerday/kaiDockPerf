@@ -22,7 +22,7 @@ out=$root/dist
 stage=$out/kaiDockPerf-$version
 rm -rf "$stage" "$stage.zip"
 mkdir -p "$stage/sd/kaihen/plugins/dockperf" "$stage/sd/switch" "$stage/module"
-# kaiHEN 94ad64a5+: each plugin in a folder of its name, with an optional toolbox.json.
+# Each plugin in a folder of its name, with an optional toolbox.json.
 cp backend/build/dockperf.nso "$stage/sd/kaihen/plugins/dockperf/"
 cp backend/toolbox.json "$stage/sd/kaihen/plugins/dockperf/"
 cp ui/build/dockperf-ui.nro "$stage/sd/switch/"
@@ -40,10 +40,10 @@ Copy the contents of sd/ to the root of the SD card:
 Then open DockPerf from hbmenu and use "Module and whitelist" to install the in-game module.
 module/subsdk is the same module, for installing by hand: see README.md, "Install".
 
-Needs kaiHEN 94ad64a5 or later (built against it; not yet tested on the console), with
-[modules] attach = 0 in sdmc:/kaihen/config/kaihen.ini: kaiHEN's default is now 1, and then
-every game loads the module. Updating from kaiHEN 20261201.1: see README.md, "Updating from
-kaiHEN 20261201.1"; remove sdmc:/kaihen/plugins/dockperf.nso if it is still there (kaiHEN moves
+Needs kaiHEN 1.0.0 or later (built against it; not yet tested on the console), with
+[modules] attach = 0 in sdmc:/kaihen/config/kaihen.ini: kaiHEN's default is 1, and then every
+game loads the module. Updating from an earlier kaiHEN: see README.md, "Updating from an
+earlier kaiHEN"; install the module again, and remove sdmc:/kaihen/plugins/dockperf.nso if it is still there (kaiHEN moves
 it into plugins/dockperf/ at boot, replacing the new one).
 
 Read the disclaimer in README.md first.

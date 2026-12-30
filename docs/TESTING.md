@@ -1,7 +1,7 @@
 # On-console test, one boot
 
 Prepare the SD card as in the README's Install, with Stellar Blade's program ID (the KaiVesper host's)
-listed in `kaihen.ini` and `[modules] attach = 0` written out (kaiHEN 94ad64a5's default is on),
+listed in `kaihen.ini` and `[modules] attach = 0` written out (kaiHEN's default is on),
 and this `dockperf.ini`:
 
 ```ini
@@ -14,8 +14,11 @@ hook = log
 
 Reboot, run Kaihen, then without rebooting again:
 
-0. **kaiHEN 94ad64a5.** Kaihen starts (the game that starts it loaded no module), and
-   `sdmc:/kaihen/plugin-status.txt` lists `dockperf` as running.
+0. **kaiHEN 1.0.0.** Kaihen starts (the game that starts it loaded no module), and
+   `sdmc:/kaihen/plugin-status.txt` lists `dockperf` as running. HEN's log has no
+   `hen plugin dockperf: no handoff on all cores` line: the plugin took its handles at the first
+   start. On the frontend's Module page, Install, Restore, then Install again: the page says
+   `kept as subsdk.kaihen`, `installed`, `kept as subsdk.kaihen`.
 1. **Log only.** Start Stellar Blade through KaiVesper, plugged in, handheld. Play 30 s each:
    plugged, unplugged, plugged, docked, undocked. Close the game.
    - Expect `module_event=registered`, `module_event=hooks` with `done` covering at least bits 0
@@ -35,8 +38,9 @@ Reboot, run Kaihen, then without rebooting again:
 7. **Game reaction only:** `force_mode = docked` with the console on battery shows whether the
    game changes quality from the report alone; the clocks stay low.
 8. **Status Monitor** (if installed), with Stellar Blade running under DockPerf's module: the
-   game's cores and frame rate show, as with kaiHEN's own `subsdk_fps`.
-9. **Stop and restart** (kaiHEN 94ad64a5), on the frontend's **Plugins** page, the game closed.
+   game's cores show, and the frame rate with a version from before kaiHEN 1.0.0. With Lite Salt
+   installed as well, the game still starts and the frame rate is right (both count presents).
+9. **Stop and restart**, on the frontend's **Plugins** page, the game closed.
    - The page lists `dockperf` as running, at boot, with `running; HEN lists its service`.
    - X stops it: "dockperf stopped." (not "still closing"), the header says the backend is not
      running, and the log ends with `plugin_event=exit`.

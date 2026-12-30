@@ -41,15 +41,16 @@ prepared to accept these risks, do not install it.
 | In-game module | `hook/build/subsdk` | `sdmc:/kaihen/bin/attach/subsdk` (replaces kaiHEN's attach module; the frontend installs it) |
 | Frontend | `ui/build/dockperf-ui.nro` | `sdmc:/switch/dockperf-ui.nro` |
 
-The module does all of the attach module's work first, as kaiHEN's default build of it
-(`subsdk_fps`) does: it gives RO the game's process handle, so cheat engines and other plugins that
-use `ro:dmnt` keep working, and it publishes the game's core load and frame rate, so Status Monitor
-still shows them in the games that load it.
+The module does the attach module's work first: it gives RO the game's process handle, so cheat
+engines and other plugins that use `ro:dmnt` keep working. It also still publishes the game's core
+load and frame rate as kaiHEN's module did before 1.0.0, for the versions of Status Monitor that read
+them there. (With kaiHEN 1.0.0, a current Status Monitor gets the frame rate from the Lite Salt
+plugin instead.)
 
 LayeredFS adds the module only to the games that `kaihen.ini` lets attach. DockPerf needs
 `[modules] attach = 0` and lists each game it handles in its own `[game.<program ID>]` section.
 **Since kaiHEN 94ad64a5, `[modules] attach` is on when `kaihen.ini` does not set it**, so without
-that line every Switch 2 game loads the module. Never let the game that starts Kaihen load it
+that line every game loads the module, Switch 1 games too since kaiHEN 1.0.0. Never let the game that starts Kaihen load it
 (Civilization VII for CivSwitchFS): with the module in it, Civilization crashed when Kaihen
 started.
 
@@ -60,13 +61,13 @@ The design is in [docs/DESIGN.md](docs/DESIGN.md) ([繁體中文](docs/DESIGN.zh
 
 kaiDockPerf is not standalone: it adds to a working kaiHEN setup. Before installing it you need:
 
-- **kaiHEN 94ad64a5 or later** on the SD card (`sdmc:/kaihen/`), set up as kaiHEN's own
-  instructions say. 94ad64a5 is a commit on kaiHEN's main branch after 20261201.1 (no release yet).
-  This version of DockPerf has been built and host-tested against it, **not yet tested on the
-  console**; the previous one was tested on the console with 20261201.1.
+- **kaiHEN 1.0.0 or later** on the SD card (`sdmc:/kaihen/`), set up as kaiHEN's own instructions
+  say. This version of DockPerf has been built and host-tested against it, **not yet tested on the
+  console**; the previous one was tested on the console with kaiHEN 94ad64a5, a commit from before
+  1.0.0.
 - **A way to start Kaihen**, such as CivSwitchFS, that you have already run successfully.
 - **hbmenu** once Kaihen runs, to open the frontend.
-- **A Switch 2 game** to use it with: only games whose program ID starts with `04` load the module.
+- **A Switch 2 game** to use it with: DockPerf handles only games whose program ID starts with `04`.
   Games run through KaiVesper work too (see Install).
 
 If you cannot yet start Kaihen and reach hbmenu, set that up first: this project does not cover it.
@@ -76,7 +77,7 @@ If you cannot yet start Kaihen and reach hbmenu, set that up first: this project
 Needs Docker and the `ounce-devkit` image, built from
 [ouncebrew/ounce-devkit](https://github.com/ouncebrew/ounce-devkit) and tagged
 `ounce-devkit:latest`. The kaiHEN headers, and the attach module's frame counter (`fps.c`), come
-from the `third_party/kaihen` submodule, pinned to kaiHEN 94ad64a5. The backend links the devkit's
+from the `third_party/kaihen` submodule, pinned to kaiHEN 1.0.0. The backend links the devkit's
 `libkaihen_plugin`, which must be the same version as those headers, so the parts are built in
 `ounce-devkit:dockperf`: `ounce-devkit:latest` with the submodule's libkaihen installed, which
 `tools/devkit-image.sh` builds.
@@ -110,16 +111,20 @@ Needs the kaiHEN setup in [Requirements](#requirements).
 2. Reboot and run Kaihen, for the backend to start.
 3. Set DockPerf up with the frontend, as the next section says.
 
-### Updating from kaiHEN 20261201.1
+### Updating from an earlier kaiHEN
 
 - **Before the first boot of the new kaiHEN**, make sure `kaihen.ini` has `[modules] attach = 0`
   (the frontend's Module page sets it). Without it every game, the one that starts Kaihen too,
   loads the module.
-- Remove `sdmc:/kaihen/plugins/dockperf.nso` if it is still there. kaiHEN now moves a plugin left
-  directly in `plugins/` into its folder at boot, and the old file would replace the new one.
+- Update the DockPerf plugin together with kaiHEN. kaiHEN 1.0.0 still starts one built before it, but
+  only after a first attempt that fails.
 - Installing the new kaiHEN puts its own module back as `bin/attach/subsdk`. Install DockPerf's
-  module again from the frontend; it also removes the `subsdk.kaihen` an earlier install kept,
-  since kaiHEN now keeps its builds beside it (`subsdk_fps`, `subsdk_cpu`).
+  module again from the frontend, which keeps the new kaiHEN's as `subsdk.kaihen`.
+- From 94ad64a5: `subsdk_fps` and `subsdk_cpu` in `sdmc:/kaihen/bin/attach/` are no longer used. They
+  do no harm and can be deleted once `subsdk` is kaiHEN 1.0.0's or `subsdk.kaihen` exists.
+- From 20261201.1: remove `sdmc:/kaihen/plugins/dockperf.nso` if it is still there. kaiHEN now moves
+  a plugin left directly in `plugins/` into its folder at boot, and the old file would replace the
+  new one.
 
 ## Set up with the frontend
 
@@ -129,8 +134,8 @@ installs the in-game module, edits the whitelist in `kaihen.ini` and each game's
 ### First use
 
 1. Start the game once, so DockPerf sees it, then close it.
-2. Open DockPerf from hbmenu. **Module and whitelist:** choose Install (kaiHEN keeps its own
-   module beside it as `subsdk_fps`) and check that the page shows `[modules] attach = 0`; if it
+2. Open DockPerf from hbmenu. **Module and whitelist:** choose Install (kaiHEN's own
+   module is kept beside it as `subsdk.kaihen`) and check that the page shows `[modules] attach = 0`; if it
    is red, select it and press A. Then tick the game with A. **Never tick the game that starts
    Kaihen.**
 3. **Games:** open the game, set Mode to `docked` and choose Save. Its Module row shows
@@ -164,7 +169,7 @@ Also shown at the bottom of each page.
 | Games | The games in `dockperf-seen.ini`, newest first. Names come from KaiVesper's folders by `exefs/main`'s build ID and `vesper.info`'s `title=`: a game staged for kaiHEN is found through `sdmc:/vesper/kaihen_lfs_<host ID>.cfg` and `sdmc:/kaihen/contents/<host ID>/exefs/main`, others under `sdmc:/ns2jb-modloader/contents/*/games/*/`; others take the system's title, except a KaiVesper host's program ID (its title is the host's, not the game's), which shows the program ID. |
 | A game | Its own settings, saved as `[build.<build ID>]`: mode, notify and each clock, or "default" to use `[default]`'s. Clocks offer only rates read on the console (CPU 1523.2 / 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`. The Module row adds or removes the game's program ID in `kaihen.ini` (reboot and Kaihen run to apply). |
 | Default settings | `[default]`. |
-| Module and whitelist | Installs the module the app carries or restores kaiHEN's (a copy of its `subsdk_fps`; with an earlier kaiHEN, the `subsdk.kaihen` the first install kept), sets `[modules] attach`, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
+| Module and whitelist | Installs the module the app carries or restores kaiHEN's (the `subsdk.kaihen` the install kept), sets `[modules] attach`, and edits `kaihen.ini`'s whitelist: the listed program IDs, the Switch 2 games seen, then the installed Switch 2 games (named by `ns`) and KaiVesper host folders not played yet, toggled with A. |
 | Plugins | kaiHEN's plugins (`sdmc:/kaihen/plugins`) in start order, each with its state from HEN, whether it starts at boot, a new `.nso` waiting, and its `plugin-status.txt` line. Starts, stops, restarts (with the `.nso` on the SD card now) and force-stops a plugin, switches its `flags/manual.flag`, and reloads HEN: kaiHEN's files in `/kaihen/bin`, `kaihen.ini` and every plugin, without a reboot. Needs kaiHEN 94ad64a5 or later. |
 | Log | The end of `dockperf.log`. |
 
@@ -179,9 +184,8 @@ it does not offer: `[global]` and `[test]` in `dockperf.ini`.
 
 ### The module and `kaihen.ini`
 
-Copy `subsdk` (the release zip's `module/` folder, or `hook/build/`) over
-`sdmc:/kaihen/bin/attach/subsdk` (kaiHEN keeps its own as `subsdk_fps` and `subsdk_cpu` beside it),
-and add the games to `sdmc:/kaihen/config/kaihen.ini`:
+Rename kaiHEN's `sdmc:/kaihen/bin/attach/subsdk` to `subsdk.kaihen`, copy DockPerf's `subsdk` (the
+release zip's `module/` folder, or `hook/build/`) in its place, and add the games to `sdmc:/kaihen/config/kaihen.ini`:
 
 ```ini
 [modules]
@@ -260,8 +264,8 @@ force_mode = none     ; docked / handheld: report that mode whatever the power a
 
 ## Uninstall and troubleshooting
 
-To go back: in the frontend's **Module and whitelist** choose Restore (or copy kaiHEN's
-`subsdk_fps` over `subsdk`), and remove the `sdmc:/kaihen/plugins/dockperf/` folder.
+To go back: in the frontend's **Module and whitelist** choose Restore (or rename
+`subsdk.kaihen` back to `subsdk`), and remove the `sdmc:/kaihen/plugins/dockperf/` folder.
 
 If a game does not start or crashes at start with the module in place, add `[test]` with
 `hook = none` to `dockperf.ini` and start it again: the module then only attaches. If it still

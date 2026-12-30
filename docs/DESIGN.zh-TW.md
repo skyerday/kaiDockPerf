@@ -246,14 +246,16 @@ attach = 0                  ; 沒列出的遊戲都不載入模組
 attach = 1                  ; DockPerf 要處理的遊戲
 ```
 
-**不可列入白名單：啟動 Kaihen 的遊戲**（CivSwitchFS 用的《Civilization VII》）。2026-12-03 實測，全域 `attach = 1` 加上 DockPerf 模組時，CivSwitchFS 啟動 Kaihen 會讓 Civilization 崩潰；換回 kaiHEN 的模組並改回 `attach = 0` 就正常。全域打開也會讓每個遊戲都多載入一個模組，風險擴及所有遊戲，所以一律用白名單。**kaiHEN 94ad64a5 把 `[modules] attach` 的預設改成開啟**（`hen/source/config.hpp` 的 `modules_attach = true`），所以一定要寫明這一行：前端的模組頁在它開啟或未設定時以紅字顯示，按 A 寫入 `attach = 0`。
+**不可列入白名單：啟動 Kaihen 的遊戲**（CivSwitchFS 用的《Civilization VII》）。2026-12-03 實測，全域 `attach = 1` 加上 DockPerf 模組時，CivSwitchFS 啟動 Kaihen 會讓 Civilization 崩潰；換回 kaiHEN 的模組並改回 `attach = 0` 就正常。全域打開也會讓每個遊戲（1.0.0 起包括 Switch 1 遊戲）都多載入一個模組，風險擴及所有遊戲，所以一律用白名單。**kaiHEN 94ad64a5 把 `[modules] attach` 的預設改成開啟**（`hen/source/config.hpp` 的 `modules_attach = true`），所以一定要寫明這一行：前端的模組頁在它開啟或未設定時以紅字顯示，按 A 寫入 `attach = 0`。
 
 | 項目 | 說明 |
 |---|---|
-| 為什麼能取代 attach | kaiHEN 的 attach 模組開 `ldr:ro`、送 `kaihenAttachProcess`，讓 RO 持有遊戲的程序 handle。94ad64a5 起它還會啟動 CPU 負載取樣，預設版本 `subsdk_fps` 另有 FPS 計數，Status Monitor 在模組可寫資料區的開頭依 magic 找這兩個區塊（CPU 負載在 0，FPS 在 0x100）。DockPerf 模組比照 `subsdk_fps` 先做完這些，不論後端有沒有回應：`source/sampler.c` 帶著 attach 的 CPU 取樣，`fps.c` 直接從 `third_party/kaihen` 編譯，`hook.ld` 把 `kaihenBlocks` 放在 `.data` 最前面、信箱之前。金手指等依賴 attach 的 plugin 和 Status Monitor 照常可用。 |
-| 安裝 | kaiHEN 94ad64a5 起會在 `subsdk` 旁邊保留自己的版本（`subsdk_fps`、`subsdk_cpu`），所以前端直接用 DockPerf 模組覆蓋 `subsdk`，不另外備份；較舊的 kaiHEN 則先把原檔備份成 `subsdk.kaihen`。前端並把選定的遊戲加入白名單（全域 `attach` 保持 0）。HEN 在啟動時讀 `kaihen.ini`，所以要重開機、重新執行 Kaihen。HEN 最多保留 64 個遊戲區段。 |
-| 移除 | 前端把 kaiHEN 的 `subsdk_fps` 複製回去；較舊的 kaiHEN 則把備份放回去。 |
-| 更新 kaiHEN 之後 | kaiHEN 的發行包（包括 KaiVesper-Prep 產生的 KaiVesper 版 kaiHEN）會覆蓋 `bin/attach/subsdk`。前端用 build ID 分辨 kaiHEN 的模組（比對 `subsdk_fps`、`subsdk_cpu`）和自己的模組，不同就提示重新安裝；安裝時會刪掉舊版 kaiHEN 時期留下的 `subsdk.kaihen`，否則「還原」會把它蓋回目前 kaiHEN 的模組上。 |
+| 為什麼能取代 attach | kaiHEN 的 attach 模組開 `ldr:ro`、送 `kaihenAttachProcess`，讓 RO 持有遊戲的程序 handle。DockPerf 模組不論後端有沒有回應都先做這件事，所以金手指等依賴 attach 的 plugin 照常可用。MOD0 的欄位比照 SDK 自己的模組，和 1.0.0 起的 attach 相同。 |
+| CPU 負載和 FPS | 94ad64a5 的 attach 還有 CPU 負載取樣和 FPS 計數，Status Monitor 在模組可寫資料區的開頭依 magic 找這兩個區塊（CPU 負載在 0，FPS 在 0x100）。kaiHEN 1.0.0 把兩者都移除：plugin 可以跑在所有核心上，自己就能讀閒置時間；FPS 則交給 plugin 自己的遊戲模組（Lite Salt）。DockPerf 模組保留 94ad64a5 的版本（`source/sampler.c`、`source/fps.c`）給舊版 Status Monitor 用，`hook.ld` 把 `kaihenBlocks` 放在 `.data` 最前面、信箱之前。 |
+| 安裝 | 前端先把 kaiHEN 的 `subsdk` 保留成 `subsdk.kaihen`，再寫入 DockPerf 模組，並把選定的遊戲加入白名單（全域 `attach` 保持 0）。HEN 在啟動或重新載入時讀 `kaihen.ini`。HEN 最多保留 64 個遊戲區段。 |
+| 移除 | 前端把 `subsdk.kaihen` 放回去。94ad64a5 時期的安裝沒有備份（那一版 kaiHEN 在旁邊就有自己的檔案），這時改為複製 `subsdk_fps`。`subsdk` 已經是 kaiHEN 的模組時不做任何變更。 |
+| 更新 kaiHEN 之後 | kaiHEN 的發行包（包括 KaiVesper-Prep 產生的 KaiVesper 版 kaiHEN）會覆蓋 `bin/attach/subsdk`。每一版 DockPerf 模組的檔案裡都有未壓縮的 plugin 名稱 `dockperf`（`hook/Makefile` 會檢查），前端靠它分辨自己和 kaiHEN 的模組，並提示重新安裝。重新安裝會取代較舊的 `subsdk.kaihen`，所以「還原」放回去的一定是目前這版 kaiHEN 的模組，不會是更早版本留下的。 |
+| 1.0.0 起的替代做法 | `henAddGameModules` 讓執行中的 plugin 把自己資料夾裡的模組加進遊戲，排在 kaiHEN 的模組之後，不必取代 `subsdk`。目前還沒採用。 |
 | 白名單的粒度 | 以程式 ID 為單位。KaiVesper 的遊戲用宿主的程式 ID，列入一個宿主等於它跑的所有遊戲都載入模組；其中不想處理的遊戲設 `[build.<build ID>] mode = system`，模組照樣載入但不裝 hook。不在白名單的遊戲不載入模組，依賴 attach 的 plugin 在那些遊戲裡也無法使用。 |
 
 備案：若實機上取代 attach 不可行，改由前端把同一個檔案複製到每個遊戲的 `contents/<程式 ID>/exefs/subsdk9`。KaiVesper 切換遊戲時會整個搬移 `contents/<宿主 ID>/`，所以 KaiVesper 的遊戲要放進遊戲自己資料夾的 `exefs/`。
