@@ -18,7 +18,7 @@
 #include "plugins.h"
 #include "rates.h"
 
-#define UI_VERSION "1"
+// UI_VERSION: the release's version, from ui/Makefile.
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define KAIHEN_INI_PATH "sdmc:/kaihen/config/kaihen.ini"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"

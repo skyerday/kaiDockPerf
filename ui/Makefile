@@ -9,11 +9,12 @@ include $(LIBOUNCE)/switch2_cpu.mk
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 TARGET := dockperf-ui
 OUT := build
-VERSION ?= 1
+# The release's version, in the nacp and on the app's menu. tools/release.sh passes it.
+VERSION ?= 0.4.0
 MODULE := ../hook/build/subsdk
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP \
-    -D__SWITCH__ -D__SWITCH2__ -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
+    -D__SWITCH__ -D__SWITCH2__ -DUI_VERSION=\"$(VERSION)\" -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
 LDFLAGS := $(ARCH) -specs=$(LIBOUNCE)/switch.specs -Wl,--gc-sections
 LIBS := -L$(LIBOUNCE)/lib -lnx
 
