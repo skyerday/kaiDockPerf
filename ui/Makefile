@@ -9,7 +9,7 @@ PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 TARGET := dockperf-ui
 OUT := build
 # The release's version, in the nacp and on the app's menu. tools/release.sh passes it.
-VERSION ?= 0.4.0
+VERSION ?= 0.5.0
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP \
     -D__SWITCH__ -D__SWITCH2__ -DUI_VERSION=\"$(VERSION)\" -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
