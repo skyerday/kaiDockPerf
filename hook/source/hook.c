@@ -17,7 +17,7 @@
 #include "fps.h"
 #include "sampler.h"
 
-#define MODULE_VERSION 2   // 2: carries attach's core sampler and frame counter
+#define MODULE_VERSION 3   // 3: protocol 2
 #define MAX_CODE_MODULES 32
 #define ELF_JUMP_SLOT 1026
 #define ELF_GLOB_DAT 1025
@@ -56,10 +56,6 @@ __attribute__((visibility("hidden"), aligned(64))) DockPerfMailbox dockperfMailb
     .perf_notify = 0xFF,
 };
 
-static u32 module_flags;
-static Service backend;     // open while polling
-static u64 process_id;
-static u64 last_poll_tick;
 static u32 pending_messages; // bit 0: operation mode, bit 1: performance mode
 
 //----------------------------------------------------------------------------- the hooks
@@ -78,67 +74,38 @@ static void count(int hook)
     __atomic_fetch_add(&dockperfMailbox.calls[hook], 1, __ATOMIC_RELAXED);
 }
 
-// With [test] mailbox = poll, fetch the command at most once a second, from whichever thread asks.
-static void poll_backend(void)
+static int reported(u8 value, int real)
 {
-    if (!(module_flags & DockPerfModuleFlag_Poll) || !serviceIsActive(&backend))
-        return;
-    const u64 now = armGetSystemTick();
-    u64 last = __atomic_load_n(&last_poll_tick, __ATOMIC_RELAXED);
-    if (now - last < armGetSystemTickFreq())
-        return;
-    if (!__atomic_compare_exchange_n(&last_poll_tick, &last, now, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-        return;
-    DockPerfMailboxCommand command;
-    if (R_SUCCEEDED(serviceDispatchInOut(&backend, DockPerfCommand_ModulePoll, process_id, command))) {
-        u64 raw;
-        memcpy(&raw, &command, sizeof(raw));
-        __atomic_store_n((u64 *)&dockperfMailbox.command, raw, __ATOMIC_RELEASE);
-    }
-}
-
-static int reported(u8 value, int real, u32 flag)
-{
-    if (!(module_flags & DockPerfModuleFlag_Spoof) || !(module_flags & flag) ||
-        value == DOCKPERF_REPORT_PASSTHROUGH)
-        return real;
-    return value;
+    return value == DOCKPERF_REPORT_PASSTHROUGH ? real : value;
 }
 
 static int hookGetOperationMode(void)
 {
     count(DockPerfHook_GetOperationMode);
-    poll_backend();
     const int real = nnOeGetOperationMode();
     __atomic_store_n(&dockperfMailbox.real_op, real, __ATOMIC_RELAXED);
-    return reported(read_command().report_op, real, DockPerfModuleFlag_SpoofOp);
+    return reported(read_command().report_op, real);
 }
 
 static int hookGetPerformanceMode(void)
 {
     count(DockPerfHook_GetPerformanceMode);
-    poll_backend();
     const int real = nnOeGetPerformanceMode();
     __atomic_store_n(&dockperfMailbox.real_perf, real, __ATOMIC_RELAXED);
-    return reported(read_command().report_perf, real, DockPerfModuleFlag_SpoofPerf);
+    return reported(read_command().report_perf, real);
 }
 
 static int hookApmGetPerformanceMode(void)
 {
     count(DockPerfHook_ApmGetPerformanceMode);
-    poll_backend();
     const int real = nnApmGetPerformanceMode();
-    return reported(read_command().report_perf, real, DockPerfModuleFlag_SpoofPerf);
+    return reported(read_command().report_perf, real);
 }
 
 // A new command adds OperationModeChanged and PerformanceModeChanged, once each, so that a game
 // that reads its mode on those messages reads it again. Not while the game turned them off.
 static bool take_message(u32 *message)
 {
-    if ((module_flags & (DockPerfModuleFlag_Spoof | DockPerfModuleFlag_Inject)) !=
-        (DockPerfModuleFlag_Spoof | DockPerfModuleFlag_Inject))
-        return false;
-    poll_backend();
     const DockPerfMailboxCommand command = read_command();
     u32 delivered = __atomic_load_n(&dockperfMailbox.delivered_seq, __ATOMIC_ACQUIRE);
     if (command.seq != delivered && command.notify &&
@@ -329,21 +296,15 @@ static void find_build_id(const CodeModule *module, u8 *out)
 
 typedef struct {
     Service *ro;
-    u8 method;
     DockPerfModuleReport report;
 } HookContext;
 
+// Writes the slot itself when its page is writable, else (RELRO) through RO.
 static bool write_slot(HookContext *context, u64 slot, u64 value, int hook)
 {
     MemoryInfo info;
     const bool writable = query(slot, &info) && (info.perm & Perm_W);
-    const bool direct = context->method == DockPerfHookMethod_Slot ||
-                        (context->method == DockPerfHookMethod_Auto && writable);
-    if (direct) {
-        if (!writable) {
-            context->report.last_rc = MAKERESULT(Module_Libnx, LibnxError_BadInput);
-            return false;
-        }
+    if (writable) {
         __atomic_store_n((u64 *)slot, value, __ATOMIC_RELEASE);
         return true;
     }
@@ -479,7 +440,7 @@ __attribute__((visibility("hidden"))) void dockperfHookInit(void)
 /// Registers with the DockPerf backend and hooks the game's mode queries as it says.
 static void connect_backend(Service *ro)
 {
-    Service hen;
+    Service hen, backend;
     if (R_FAILED(kaihenOpenHomebrewSession(ro, &hen)))
         return;
     HenPluginName name = { 0 };
@@ -489,6 +450,7 @@ static void connect_backend(Service *ro)
     if (R_FAILED(open_rc))
         return;
 
+    u64 process_id;
     if (R_FAILED(svcGetProcessId(&process_id, CUR_PROCESS_HANDLE))) {
         serviceClose(&backend);
         return;
@@ -515,11 +477,9 @@ static void connect_backend(Service *ro)
     };
     memcpy(&dockperfMailbox.command, &initial, sizeof(initial));
     dockperfMailbox.delivered_seq = reply.seq;
-    module_flags = reply.flags;
 
-    HookContext context = { .ro = ro, .method = reply.hook_method, .report = { .process_id = process_id,
-                                                                                  .kind = DockPerfReport_Hooks } };
-    if (reply.mode != DockPerfMode_System && (module_flags & DockPerfModuleFlag_Hook)) {
+    HookContext context = { .ro = ro, .report = { .process_id = process_id } };
+    if (reply.mode != DockPerfMode_System) {
         fill_hooks();
         const u64 self = (u64)__module_start;
         u32 wanted = (1u << DockPerfHook_Count) - 1;
@@ -531,6 +491,5 @@ static void connect_backend(Service *ro)
         }
     }
     serviceDispatchIn(&backend, DockPerfCommand_ModuleReport, context.report);
-    if (!(module_flags & DockPerfModuleFlag_Poll) || !(context.report.done_mask))
-        serviceClose(&backend);
+    serviceClose(&backend);
 }

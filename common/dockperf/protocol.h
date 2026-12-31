@@ -6,7 +6,10 @@
 #include <stdint.h>
 
 #define DOCKPERF_PLUGIN_NAME "dockperf"
-#define DOCKPERF_PROTOCOL_VERSION 1
+// 2: the module comes from the plugin's own folder (kaiHEN 1.0.0's henAddGameModules). The backend
+// refuses a version 1 module, one that an older DockPerf left as kaiHEN's bin/attach/subsdk: it then
+// only attaches the game, and does not hook it beside the current module.
+#define DOCKPERF_PROTOCOL_VERSION 2
 #define DOCKPERF_MAILBOX_MAGIC 0x46504b44u // "DKPF"
 #define DOCKPERF_BUILD_ID_SIZE 16
 
@@ -34,7 +37,6 @@ typedef enum {
     DockPerfCommand_GetLogInfo = 9,
     DockPerfCommand_ModuleRegister = 32,
     DockPerfCommand_ModuleReport = 33,
-    DockPerfCommand_ModulePoll = 34,
 } DockPerfCommand;
 
 typedef enum { DockPerfMode_System = 0, DockPerfMode_Docked = 1, DockPerfMode_Handheld = 2 } DockPerfMode;
@@ -71,7 +73,7 @@ typedef struct {
 } DockPerfProfile;
 
 typedef struct {
-    uint8_t enabled, log, diag, reserved;
+    uint8_t enabled, log, reserved[2];
     uint32_t interval_ms;
     uint32_t soc_limit_c, soc_resume_c;
 } DockPerfGlobal;
@@ -110,19 +112,6 @@ typedef struct {
     uint32_t lost;
 } DockPerfLogInfo;
 
-// The module's behaviour, from the backend's [test] section.
-enum {
-    DockPerfModuleFlag_Hook = 1u << 0,      // install hooks at all
-    DockPerfModuleFlag_Spoof = 1u << 1,     // apply the mailbox; else hooks only count and record
-    DockPerfModuleFlag_SpoofOp = 1u << 2,
-    DockPerfModuleFlag_SpoofPerf = 1u << 3,
-    DockPerfModuleFlag_Inject = 1u << 4,
-    DockPerfModuleFlag_Poll = 1u << 5,      // fetch the mailbox over IPC instead of being written
-    DockPerfModuleFlag_SendBuildId = 1u << 6,
-};
-
-typedef enum { DockPerfHookMethod_Auto = 0, DockPerfHookMethod_Slot = 1, DockPerfHookMethod_Code = 2 } DockPerfHookMethod;
-
 typedef struct {
     uint32_t protocol;
     uint32_t module_version;
@@ -133,21 +122,15 @@ typedef struct {
 
 typedef struct {
     uint32_t protocol;
-    uint32_t flags;       // DockPerfModuleFlag_*
-    uint8_t hook_method;  // DockPerfHookMethod
-    uint8_t mode;         // the profile's DockPerfMode; System means install nothing
+    uint32_t seq;         // the command's seq, so the module does not take its first write for a change
+    uint8_t mode;         // the profile's DockPerfMode; System means install no hooks
     uint8_t report_op, report_perf;
     uint8_t notify;
-    uint8_t reserved[3];
-    uint32_t seq;         // the command's seq, so the module does not take its first write for a change
 } DockPerfModuleReply;
 
 // What the module found while installing hooks.
-enum { DockPerfReport_Hooks = 1, DockPerfReport_BuildId = 2 };
-
 typedef struct {
     uint64_t process_id;
-    uint32_t kind;        // DockPerfReport_*
     uint32_t modules;     // code modules found
     uint32_t found_mask;  // hooks whose import some module has
     uint32_t done_mask;   // hooks installed
@@ -155,6 +138,7 @@ typedef struct {
     uint32_t method_mask; // bit per hook: 1 when written through kaihenWriteCode
     uint32_t last_rc;     // last failure
     uint32_t slots;       // import slots rewritten
+    uint32_t reserved;
 } DockPerfModuleReport;
 
 // The hooks, as bits of the masks above.
@@ -169,8 +153,8 @@ enum {
     DockPerfHook_Count,
 };
 
-// The mailbox in the module's data. The backend writes `command` through ro:dmnt (or the module
-// fetches it with ModulePoll); the module writes the telemetry, which the backend reads.
+// The mailbox in the module's data. The backend writes `command` through ro:dmnt; the module writes
+// the telemetry, which the backend reads.
 typedef struct {
     uint32_t seq;       // raised by the backend after each change
     uint8_t report_op;  // DOCKPERF_REPORT_PASSTHROUGH or the value to report

@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <dockperf/protocol.h>
-#include "config.h"
 
 typedef struct {
     bool docked_report; // this launch is being told it is docked
@@ -13,7 +12,6 @@ typedef struct {
 typedef struct {
     bool enabled;
     const DockPerfProfile *profile;
-    const TestConfig *test;
     bool plugged;     // a charger with enough power
     bool real_known;  // APM answered
     bool real_docked; // APM reads Boost: the console is in the dock

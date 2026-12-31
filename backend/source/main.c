@@ -2,11 +2,9 @@
 // each sample, holds the profile's clocks in plugged handheld play, tells the in-game module what
 // mode to report, keeps dockperf.ini and the log, and serves the frontend and the module over IPC.
 //
-// Every alternative the tests may need is chosen from dockperf.ini, and a failed service call is
-// logged and retried, never fatal. kaiHEN can stop or restart the plugin while the console runs (a
+// A failed service call is logged and retried, never fatal. kaiHEN can stop or restart the plugin while the console runs (a
 // user's action, or a HEN reload): the plugin accepts HEN's request to exit, gives the clocks back,
 // sets the game's module to report the real mode and returns from main (exit_plugin).
-#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -24,13 +22,9 @@
 #include "policy.h"
 #include "seen.h"
 
-#define BACKEND_VERSION 1
+#define BACKEND_VERSION 2
 #define CONFIG_PATH "sdmc:/kaihen/config/dockperf.ini"
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
-#define LEGACY_CONFIG_PATH "sdmc:/kaihen/config/sb-clockdiag.ini"
-#define LEGACY_PLUGIN_PATH "sdmc:/kaihen/plugins/sb-clockdiag.nso"
-// kaiHEN 94ad64a5+ moves a plugin's .nso into a folder of its name at boot.
-#define LEGACY_PLUGIN_FOLDER_PATH "sdmc:/kaihen/plugins/sb-clockdiag/sb-clockdiag.nso"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define NO_APPLICATION_RESULT 0x20f
 #define HEARTBEAT_MS 60000u
@@ -349,13 +343,11 @@ static void identify(FILE *log, Services *services, Launch *launch, u64 elapsed_
     fputc('\n', log);
 }
 
-// The build ID the profile is looked up by: Loader's, or the module's with [test] identify = module.
-static const u8 *launch_build_id(const Launch *launch, const TestConfig *test)
+// The build ID the profile is looked up by: Loader's, else the module's.
+static const u8 *launch_build_id(const Launch *launch)
 {
     static const u8 zero[DOCKPERF_BUILD_ID_SIZE];
     const bool module_known = memcmp(launch->module_build_id, zero, sizeof(zero)) != 0;
-    if (test->identify_module)
-        return module_known ? launch->module_build_id : NULL;
     if (launch->identified)
         return launch->build_id;
     return module_known ? launch->module_build_id : NULL;
@@ -379,26 +371,6 @@ static bool set_command(Launch *launch, u8 op, u8 perf, u8 notify)
 }
 
 //----------------------------------------------------------------------------- IPC
-
-static u32 module_flags(const TestConfig *test, const DockPerfProfile *profile)
-{
-    u32 flags = 0;
-    if (test->hook != HookNone)
-        flags |= DockPerfModuleFlag_Hook;
-    if (test->hook == HookSpoof)
-        flags |= DockPerfModuleFlag_Spoof;
-    if (test->spoof_op)
-        flags |= DockPerfModuleFlag_SpoofOp;
-    if (test->spoof_perf)
-        flags |= DockPerfModuleFlag_SpoofPerf;
-    if (test->inject && profile->notify)
-        flags |= DockPerfModuleFlag_Inject;
-    if (test->poll)
-        flags |= DockPerfModuleFlag_Poll;
-    if (test->identify_module)
-        flags |= DockPerfModuleFlag_SendBuildId;
-    return flags;
-}
 
 // The lock is held. A new launch seen first by the handler or the loop starts clean.
 static void begin_launch(Launch *launch, u64 pid)
@@ -444,28 +416,23 @@ static Result handle_register(const void *input, size_t input_size, void *output
     const Config *config = &shared.config;
     DockPerfProfile profile;
     u8 source;
-    config_resolve(config, launch_build_id(launch, &config->test), program_id, &profile, &source);
+    config_resolve(config, launch_build_id(launch), program_id, &profile, &source);
     const ReportInput report = {
-        .enabled = config->global.enabled, .profile = &profile, .test = &config->test,
+        .enabled = config->global.enabled, .profile = &profile,
         .plugged = shared.plugged, .real_known = shared.real_known, .real_docked = shared.real_docked,
         .hot = shared.hot, .registering = true,
     };
     u8 op, perf;
     policy_report(&launch->report, &report, &op, &perf);
-    set_command(launch, op, perf, profile.notify && config->test.inject);
+    set_command(launch, op, perf, profile.notify);
 
     DockPerfModuleReply reply = {
         .protocol = DOCKPERF_PROTOCOL_VERSION,
-        .flags = config->global.enabled ? module_flags(&config->test, &profile) : 0,
-        .hook_method = config->test.hook_method,
         .mode = config->global.enabled ? profile.mode : DockPerfMode_System,
         .report_op = op, .report_perf = perf,
         .notify = launch->command.notify,
         .seq = launch->command.seq,
     };
-    // A forced report needs hooks even for a system profile.
-    if (config->global.enabled && config->test.force != ForceNone && reply.mode == DockPerfMode_System)
-        reply.mode = config->test.force == ForceDocked ? DockPerfMode_Docked : DockPerfMode_Handheld;
     mutexUnlock(&shared.lock);
     memcpy(output, &reply, sizeof(reply));
     *output_size = sizeof(reply);
@@ -616,21 +583,6 @@ static Result handle_command(u32 command, const void *input, size_t input_size, 
             *output_size = 0;
             return rc;
         }
-        case DockPerfCommand_ModulePoll: {
-            u64 pid;
-            if (input_size < sizeof(pid))
-                return ResultBadInput;
-            memcpy(&pid, input, sizeof(pid));
-            mutexLock(&shared.lock);
-            if (pid != shared.launch.pid)
-                rc = ResultNotFound;
-            else {
-                memcpy(output, &shared.launch.command, sizeof(DockPerfMailboxCommand));
-                *output_size = sizeof(DockPerfMailboxCommand);
-            }
-            mutexUnlock(&shared.lock);
-            return rc;
-        }
         default:
             return ResultBadInput;
     }
@@ -658,7 +610,7 @@ static void mailbox_close(MailboxLink *link)
 
 // Writes the command when it changed and reads the telemetry. Returns true when something belongs
 // in the log, which it writes to line.
-static bool mailbox_sync(FILE *line, Services *services, MailboxLink *link, const Launch *launch, bool poll)
+static bool mailbox_sync(FILE *line, Services *services, MailboxLink *link, const Launch *launch)
 {
     bool event = false;
     if (link->pid != launch->pid) {
@@ -678,7 +630,7 @@ static bool mailbox_sync(FILE *line, Services *services, MailboxLink *link, cons
             return news;
         }
     }
-    if (!poll && link->written_seq != launch->command.seq) {
+    if (link->written_seq != launch->command.seq) {
         const Result rc = kaihenWriteApplicationMemory(&services->ro_service, link->process,
                                                        launch->mailbox + DOCKPERF_MAILBOX_COMMAND_OFFSET,
                                                        &launch->command, sizeof(launch->command));
@@ -728,19 +680,15 @@ static void log_config(FILE *log, const Config *config, const ConfigReport *repo
 {
     const DockPerfGlobal *g = &config->global;
     const DockPerfProfile *d = &config->defaults;
-    const TestConfig *t = &config->test;
     fprintf(log,
             "t_ms=%" PRIu64 " config=%s bad_sections=%u first_bad_line=%u unknown_keys=%u from_temp=%d"
-            " enabled=%u log=%u diag=%u interval_ms=%" PRIu32 " soc_limit_c=%" PRIu32 " soc_resume_c=%" PRIu32
-            " default_mode=%s cpu_hz=%" PRIu32 " gpu_hz=%" PRIu32 " mem_hz=%" PRIu32 " notify=%u exceptions=%u"
-            " test_hook=%u test_method=%u test_spoof_op=%u test_spoof_perf=%u test_inject=%u test_poll=%u"
-            " test_identify_module=%u test_force=%u\n",
+            " enabled=%u log=%u interval_ms=%" PRIu32 " soc_limit_c=%" PRIu32 " soc_resume_c=%" PRIu32
+            " default_mode=%s cpu_hz=%" PRIu32 " gpu_hz=%" PRIu32 " mem_hz=%" PRIu32 " notify=%u exceptions=%u\n",
             (uint64_t)elapsed_ms,
             report->status > 0 ? "loaded" : report->status == 0 ? "defaults" : "unreadable_defaults",
             report->bad_sections, report->first_bad_line, report->unknown_keys, report->from_temp, g->enabled,
-            g->log, g->diag, g->interval_ms, g->soc_limit_c, g->soc_resume_c, config_mode_name(d->mode),
-            d->cpu_hz, d->gpu_hz, d->mem_hz, d->notify, config->exception_count, t->hook, t->hook_method,
-            t->spoof_op, t->spoof_perf, t->inject, t->poll, t->identify_module, t->force);
+            g->log, g->interval_ms, g->soc_limit_c, g->soc_resume_c, config_mode_name(d->mode),
+            d->cpu_hz, d->gpu_hz, d->mem_hz, d->notify, config->exception_count);
     for (unsigned i = 0; i < config->exception_count; i++) {
         const DockPerfProfile *p = &config->exceptions[i];
         char name[64];
@@ -785,7 +733,7 @@ static void exit_plugin(FILE *log, Services *services, const ClockIo *io, HoldSt
     const Launch launch = shared.launch;
     mutexUnlock(&shared.lock);
     if (launch.pid)
-        mailbox_sync(log, services, link, &launch, false);
+        mailbox_sync(log, services, link, &launch);
     mailbox_close(link);
     fputc('\n', log);
 }
@@ -796,8 +744,6 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
     FILE *discard = fmemopen(discard_buffer, sizeof(discard_buffer), "w");
     FILE *log = sink->stage;
     fprintf(log, "schema=dockperf1 backend_version=%d protocol=%d\n", BACKEND_VERSION, DOCKPERF_PROTOCOL_VERSION);
-    if (access(LEGACY_PLUGIN_PATH, F_OK) == 0 || access(LEGACY_PLUGIN_FOLDER_PATH, F_OK) == 0)
-        fputs("warning=sb_clockdiag_plugin_present: remove it, both plugins set the clocks\n", log);
 
     static SeenList seen;
     {
@@ -937,7 +883,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         mutexUnlock(&shared.lock);
         DockPerfProfile profile;
         u8 source;
-        config_resolve(&config, pid ? launch_build_id(&launch, &config.test) : NULL, program_id, &profile, &source);
+        config_resolve(&config, pid ? launch_build_id(&launch) : NULL, program_id, &profile, &source);
         if (pid)
             fprintf(out, " profile=%s source=%u", config_mode_name(profile.mode), source);
         const bool enabled = config.global.enabled;
@@ -972,12 +918,12 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         u8 op = DOCKPERF_REPORT_PASSTHROUGH, perf = DOCKPERF_REPORT_PASSTHROUGH;
         if (pid && shared.launch.pid == pid) {
             const ReportInput report_input = {
-                .enabled = enabled, .profile = &profile, .test = &config.test, .plugged = plugged,
+                .enabled = enabled, .profile = &profile, .plugged = plugged,
                 .real_known = real_known, .real_docked = real_docked, .hot = hold.hot, .failed = hold.failed,
                 .holding = hold.holding,
             };
             policy_report(&shared.launch.report, &report_input, &op, &perf);
-            if (set_command(&shared.launch, op, perf, profile.notify && config.test.inject))
+            if (set_command(&shared.launch, op, perf, profile.notify))
                 event = true;
         }
         launch = shared.launch;
@@ -994,7 +940,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
                      (hold.failed ? DockPerfStatus_Failed : 0) | (launch.registered ? DockPerfStatus_Module : 0),
             .report_op = op, .report_perf = perf, .mode = profile.mode, .source = source,
         };
-        const u8 *status_id = pid ? launch_build_id(&launch, &config.test) : NULL;
+        const u8 *status_id = pid ? launch_build_id(&launch) : NULL;
         if (status_id)
             memcpy(shared.status.build_id, status_id, DOCKPERF_BUILD_ID_SIZE);
         mutexUnlock(&shared.lock);
@@ -1021,7 +967,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
             event = true;
         }
         if (pid)
-            event |= mailbox_sync(out, services, &link, &launch, config.test.poll);
+            event |= mailbox_sync(out, services, &link, &launch);
         else if (link.pid)
             mailbox_close(&link);
         fputc('\n', out);
@@ -1029,7 +975,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
             fclose(line);
             const int state = (pid != 0) | focus << 1 | plugged << 2 | real_docked << 3 | real_known << 4 |
                               hold.holding << 5 | (op != DOCKPERF_REPORT_PASSTHROUGH) << 6 | launch.registered << 7;
-            if (config.global.diag || event || state != last_state || elapsed_ms - last_line_ms >= HEARTBEAT_MS ||
+            if (event || state != last_state || elapsed_ms - last_line_ms >= HEARTBEAT_MS ||
                 !elapsed_ms) {
                 fputs(line_buffer, log);
                 last_line_ms = elapsed_ms;
@@ -1065,47 +1011,13 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
 
 //----------------------------------------------------------------------------- startup
 
-// The first start after sb-clockdiag: its mode 3 game becomes a docked exception, and [default]
-// stays system so that nothing else changes.
-static void migrate(FILE *log)
+// The first start: a file with the defaults, whose [default] mode is system, for the user to edit.
+static void create_config(FILE *log)
 {
     if (access(CONFIG_PATH, F_OK) == 0 || access(CONFIG_PATH ".tmp", F_OK) == 0)
         return;
-    Config config;
+    static Config config;
     config_defaults(&config);
-    FILE *legacy = fopen(LEGACY_CONFIG_PATH, "r");
-    if (legacy) {
-        char line[256];
-        unsigned long long program = 0;
-        unsigned mode = 0;
-        unsigned long gpu = 0, mem = 0;
-        while (fgets(line, sizeof(line), legacy)) {
-            char *p = line;
-            while (isspace((unsigned char)*p))
-                p++;
-            if (sscanf(p, "program_id = %llx", &program) == 1 || sscanf(p, "mode = %u", &mode) == 1 ||
-                sscanf(p, "gpu_test_hz = %lu", &gpu) == 1 || sscanf(p, "mem_test_hz = %lu", &mem) == 1)
-                continue;
-        }
-        fclose(legacy);
-        if (mode == 3 && program) {
-            DockPerfProfile profile = {
-                .key = { .kind = DockPerfKey_Program }, .mode = DockPerfMode_Docked,
-                .set_mask = DockPerfField_Mode,
-            };
-            memcpy(profile.key.key, &program, sizeof(program));
-            if (gpu) {
-                profile.gpu_hz = (u32)gpu;
-                profile.set_mask |= DockPerfField_Gpu;
-            }
-            if (mem) {
-                profile.mem_hz = (u32)mem;
-                profile.set_mask |= DockPerfField_Mem;
-            }
-            if (config_set_profile(&config, &profile))
-                fprintf(log, "config_migrated_from=sb-clockdiag program=%016llX\n", program);
-        }
-    }
     if (!config_save(CONFIG_PATH, &config))
         fputs("warning=config_create_failed\n", log);
 }
@@ -1144,7 +1056,7 @@ static int plugin_main(void *context)
     FILE *stage = fmemopen(stage_buffer, sizeof(stage_buffer), "w");
     sink = (LogSink){ .path = LOG_PATH, .stage = stage, .buffer = stage_buffer, .buffer_size = sizeof(stage_buffer) };
     if (stage && R_SUCCEEDED(rc))
-        migrate(stage);
+        create_config(stage);
 
     static PluginService service;
     const Result service_rc = pluginServiceStart(&service, control, handle_command, NULL);

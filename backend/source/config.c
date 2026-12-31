@@ -10,7 +10,7 @@ void config_defaults(Config *config)
 {
     memset(config, 0, sizeof(*config));
     config->global = (DockPerfGlobal){
-        .enabled = 1, .log = 1, .diag = 0, .interval_ms = 1000, .soc_limit_c = 75, .soc_resume_c = 65,
+        .enabled = 1, .log = 1, .interval_ms = 1000, .soc_limit_c = 75, .soc_resume_c = 65,
     };
     // Off until the user turns it on: installed, DockPerf changes nothing.
     config->defaults = (DockPerfProfile){
@@ -20,10 +20,6 @@ void config_defaults(Config *config)
         .notify = 1,
         .gpu_hz = GPU_MAX_HZ,
         .mem_hz = MEM_MAX_HZ,
-    };
-    config->test = (TestConfig){
-        .hook = HookSpoof, .hook_method = DockPerfHookMethod_Auto,
-        .spoof_op = 1, .spoof_perf = 1, .inject = 1,
     };
 }
 
@@ -79,11 +75,6 @@ static bool parse_choice(const char *value, const char *const *names, unsigned c
 }
 
 static const char *const mode_names[] = { "system", "docked", "handheld" };
-static const char *const hook_names[] = { "none", "log", "spoof" };
-static const char *const method_names[] = { "auto", "slot", "code" };
-static const char *const mailbox_names[] = { "dmnt", "poll" };
-static const char *const identify_names[] = { "ldr", "module" };
-static const char *const force_names[] = { "none", "docked", "handheld" };
 #define COUNT(a) (unsigned)(sizeof(a) / sizeof((a)[0]))
 
 const char *config_mode_name(unsigned mode)
@@ -155,7 +146,7 @@ void config_format_key(const DockPerfKey *key, char *out, size_t size)
     }
 }
 
-typedef enum { SectionNone, SectionGlobal, SectionDefault, SectionException, SectionTest, SectionUnknown } SectionKind;
+typedef enum { SectionNone, SectionGlobal, SectionDefault, SectionException, SectionUnknown } SectionKind;
 
 typedef struct {
     SectionKind kind;
@@ -214,37 +205,12 @@ static bool global_key(DockPerfGlobal *global, const char *key, const char *valu
         return parse_flag(value, &global->enabled);
     if (!strcmp(key, "log"))
         return parse_flag(value, &global->log);
-    if (!strcmp(key, "diag"))
-        return parse_flag(value, &global->diag);
     if (!strcmp(key, "interval_ms"))
         return parse_u32(value, 250, 10000, &global->interval_ms);
     if (!strcmp(key, "soc_limit_c"))
         return parse_u32(value, 50, 90, &global->soc_limit_c);
     if (!strcmp(key, "soc_resume_c"))
         return parse_u32(value, 40, 89, &global->soc_resume_c);
-    *known = false;
-    return true;
-}
-
-static bool test_key(TestConfig *test, const char *key, const char *value, bool *known)
-{
-    *known = true;
-    if (!strcmp(key, "hook"))
-        return parse_choice(value, hook_names, COUNT(hook_names), &test->hook);
-    if (!strcmp(key, "hook_method"))
-        return parse_choice(value, method_names, COUNT(method_names), &test->hook_method);
-    if (!strcmp(key, "spoof_op"))
-        return parse_flag(value, &test->spoof_op);
-    if (!strcmp(key, "spoof_perf"))
-        return parse_flag(value, &test->spoof_perf);
-    if (!strcmp(key, "inject"))
-        return parse_flag(value, &test->inject);
-    if (!strcmp(key, "mailbox"))
-        return parse_choice(value, mailbox_names, COUNT(mailbox_names), &test->poll);
-    if (!strcmp(key, "identify"))
-        return parse_choice(value, identify_names, COUNT(identify_names), &test->identify_module);
-    if (!strcmp(key, "force_mode"))
-        return parse_choice(value, force_names, COUNT(force_names), &test->force);
     *known = false;
     return true;
 }
@@ -282,8 +248,6 @@ void config_parse(FILE *file, Config *config, ConfigReport *report)
                 section.kind = SectionGlobal;
             else if (!strcmp(name, "default"))
                 section.kind = SectionDefault;
-            else if (!strcmp(name, "test"))
-                section.kind = SectionTest;
             else if (!strncmp(name, "build.", 6) || !strncmp(name, "game.", 5)) {
                 section.kind = SectionException;
                 const bool ok = name[0] == 'b' ? parse_build_key(name + 6, &section.profile.key)
@@ -314,7 +278,6 @@ void config_parse(FILE *file, Config *config, ConfigReport *report)
                     break;
                 }
                 case SectionException: ok = profile_key(&section.profile, key, value, &known); break;
-                case SectionTest: ok = test_key(&config->test, key, value, &known); break;
                 default: break;
             }
         }
@@ -366,12 +329,11 @@ static void write_profile_fields(FILE *file, const DockPerfProfile *profile)
 bool config_write(FILE *file, const Config *config)
 {
     const DockPerfGlobal *g = &config->global;
-    const TestConfig *t = &config->test;
     fprintf(file,
             "; DockPerf settings. The backend writes this file when the frontend changes it.\n"
             "; mode: system (DockPerf changes nothing), docked or handheld. Rates in Hz, 0 = the system's.\n"
-            "[global]\nenabled = %u\nlog = %u\ndiag = %u\ninterval_ms = %u\nsoc_limit_c = %u\nsoc_resume_c = %u\n\n",
-            g->enabled, g->log, g->diag, (unsigned)g->interval_ms, (unsigned)g->soc_limit_c,
+            "[global]\nenabled = %u\nlog = %u\ninterval_ms = %u\nsoc_limit_c = %u\nsoc_resume_c = %u\n\n",
+            g->enabled, g->log, (unsigned)g->interval_ms, (unsigned)g->soc_limit_c,
             (unsigned)g->soc_resume_c);
     fputs("[default]\n", file);
     write_profile_fields(file, &config->defaults);
@@ -380,20 +342,6 @@ bool config_write(FILE *file, const Config *config)
         config_format_key(&config->exceptions[i].key, name, sizeof(name));
         fprintf(file, "\n[%s]\n", name);
         write_profile_fields(file, &config->exceptions[i]);
-    }
-    TestConfig defaults;
-    {
-        Config fresh;
-        config_defaults(&fresh);
-        defaults = fresh.test;
-    }
-    if (memcmp(t, &defaults, sizeof(defaults))) {
-        fprintf(file,
-                "\n[test]\nhook = %s\nhook_method = %s\nspoof_op = %u\nspoof_perf = %u\ninject = %u\n"
-                "mailbox = %s\nidentify = %s\nforce_mode = %s\n",
-                hook_names[t->hook % 3], method_names[t->hook_method % 3], t->spoof_op, t->spoof_perf,
-                t->inject, mailbox_names[t->poll & 1], identify_names[t->identify_module & 1],
-                force_names[t->force % 3]);
     }
     return !ferror(file);
 }
@@ -503,7 +451,7 @@ bool config_profile_valid(const DockPerfProfile *profile)
 
 bool config_global_valid(const DockPerfGlobal *global)
 {
-    return global->enabled <= 1 && global->log <= 1 && global->diag <= 1 &&
+    return global->enabled <= 1 && global->log <= 1 &&
            global->interval_ms >= 250 && global->interval_ms <= 10000 &&
            global->soc_limit_c >= 50 && global->soc_limit_c <= 90 &&
            global->soc_resume_c >= 40 && global->soc_resume_c < global->soc_limit_c;

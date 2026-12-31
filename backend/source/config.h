@@ -1,5 +1,4 @@
-// dockperf.ini: [global], [default], per-game exceptions ([build.<ID>] and [game.<ID>]) and the
-// [test] switches that choose between the backend's and the module's alternatives.
+// dockperf.ini: [global], [default], and per-game exceptions ([build.<ID>] and [game.<ID>]).
 #pragma once
 
 #include <stdbool.h>
@@ -13,24 +12,11 @@
 // The CPU's ceiling is checked against the rates the system reports; this only bounds the file.
 #define CPU_MAX_HZ 2500000000u
 
-typedef enum { HookNone = 0, HookLog = 1, HookSpoof = 2 } HookSetting;
-typedef enum { ForceNone = 0, ForceDocked = 1, ForceHandheld = 2 } ForceMode;
-
-typedef struct {
-    unsigned char hook;        // HookSetting
-    unsigned char hook_method; // DockPerfHookMethod
-    unsigned char spoof_op, spoof_perf, inject;
-    unsigned char poll;        // 1: the module fetches the mailbox over IPC
-    unsigned char identify_module; // 1: use the build ID the module reports, not ldr:dmnt's
-    unsigned char force;       // ForceMode
-} TestConfig;
-
 typedef struct {
     DockPerfGlobal global;
     DockPerfProfile defaults;
     DockPerfProfile exceptions[CONFIG_MAX_EXCEPTIONS];
     unsigned exception_count;
-    TestConfig test;
 } Config;
 
 typedef struct {

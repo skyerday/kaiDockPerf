@@ -42,19 +42,15 @@ static void test_config(void)
     config_defaults(&config);
     assert(config.defaults.mode == DockPerfMode_System && config.global.enabled && config.global.log);
     assert(config.defaults.gpu_hz == GPU_MAX_HZ && config.defaults.mem_hz == MEM_MAX_HZ && !config.defaults.cpu_hz);
-    assert(config.test.hook == HookSpoof && config.test.spoof_op && config.test.inject && !config.test.poll);
 
     parse("[global]\nlog = 0\ninterval_ms = 2000\n\n[default]\nmode = docked\ncpu_hz = 1224000000\n"
           "[build.A1B2C3D4E5F60718293A4B5C6D7E8F90]\nnotify = 0\n"
-          "[game.0400ABCD12340000]\nmode = handheld ; comment\n"
-          "[test]\nhook = log\nhook_method = code\nmailbox = poll\nidentify = module\nforce_mode = docked\n",
+          "[game.0400ABCD12340000]\nmode = handheld ; comment\n",
           &config, &report);
     assert(!report.bad_sections && !report.unknown_keys);
     assert(!config.global.log && config.global.interval_ms == 2000);
     assert(config.defaults.mode == DockPerfMode_Docked && config.defaults.cpu_hz == 1224000000u);
     assert(config.exception_count == 2);
-    assert(config.test.hook == HookLog && config.test.hook_method == DockPerfHookMethod_Code);
-    assert(config.test.poll && config.test.identify_module && config.test.force == ForceDocked);
 
     // [default], then [game], then [build]; fields an exception leaves out come from [default].
     DockPerfProfile profile;
@@ -78,11 +74,11 @@ static void test_config(void)
 
     // A bad line drops its section only; the rest still applies.
     parse("[default]\nmode = docked\n[build.zz]\nmode = docked\n[game.0400ABCD12340000]\ngpu_hz = 2000000000\n"
-          "[global]\nsoc_limit_c = 70\nsoc_resume_c = 70\n[test]\nhook = maybe\n[unknown]\nx = 1\n[default]\nfoo = 1\n",
+          "[global]\nsoc_limit_c = 70\nsoc_resume_c = 70\n[unknown]\nx = 1\n[default]\nfoo = 1\n",
           &config, &report);
-    assert(report.bad_sections == 4 && report.first_bad_line == 3 && report.unknown_keys == 2);
+    assert(report.bad_sections == 3 && report.first_bad_line == 3 && report.unknown_keys == 2);
     assert(config.defaults.mode == DockPerfMode_Docked && !config.exception_count);
-    assert(config.global.soc_limit_c == 75 && config.test.hook == HookSpoof);
+    assert(config.global.soc_limit_c == 75);
     parse("[default]\nmode = docked\ngpu_hz = 50\n", &config, &report);
     assert(report.bad_sections == 1 && config.defaults.mode == DockPerfMode_System);
     parse("[default]\nmode = docked\nmem_hz = 3200000001\n", &config, &report);
@@ -90,9 +86,15 @@ static void test_config(void)
     parse("[default]\nmode\n", &config, &report);
     assert(report.bad_sections == 1);
 
+    // What a file from DockPerf 0.4.0 may still have, [test] and diag, is ignored; the rest applies.
+    parse("[global]\nlog = 0\ndiag = 1\n[default]\nmode = docked\n[test]\nhook = none\nforce_mode = docked\n",
+          &config, &report);
+    assert(!report.bad_sections && report.unknown_keys == 2);
+    assert(!config.global.log && config.defaults.mode == DockPerfMode_Docked);
+
     // Writing and reading again gives the same settings.
-    parse("[global]\ndiag = 1\n[default]\nmode = docked\n[build.A1B2C3D4E5F60718293A4B5C6D7E8F90]\nmode = system\n"
-          "[game.0400ABCD12340000]\ngpu_hz = 768000000\nmem_hz = 0\n[test]\nhook = log\n",
+    parse("[global]\nlog = 0\n[default]\nmode = docked\n[build.A1B2C3D4E5F60718293A4B5C6D7E8F90]\nmode = system\n"
+          "[game.0400ABCD12340000]\ngpu_hz = 768000000\nmem_hz = 0\n",
           &config, &report);
     FILE *file = tmpfile();
     assert(config_write(file, &config));
@@ -173,7 +175,7 @@ static void test_policy(void)
     DockPerfProfile profile = config.defaults;
     profile.mode = DockPerfMode_Docked;
     ReportState state = { 0 };
-    ReportInput in = { .enabled = true, .profile = &profile, .test = &config.test, .plugged = true,
+    ReportInput in = { .enabled = true, .profile = &profile, .plugged = true,
                        .real_known = true, .registering = true };
     uint8_t op, perf;
     // Plugged at launch: docked from the start, before the clocks are up.
@@ -225,14 +227,8 @@ static void test_policy(void)
     profile.mode = DockPerfMode_System;
     policy_report(&state, &in, &op, &perf);
     assert(op == DOCKPERF_REPORT_PASSTHROUGH);
-    // [test] force_mode ignores the profile and power; spoof_op = 0 leaves the operation mode real.
-    config.test.force = ForceDocked;
-    in.plugged = false;
-    policy_report(&state, &in, &op, &perf);
-    assert(op == DOCKPERF_OP_CONSOLE && perf == DOCKPERF_PERF_BOOST);
-    config.test.spoof_op = 0;
-    policy_report(&state, &in, &op, &perf);
-    assert(op == DOCKPERF_REPORT_PASSTHROUGH && perf == DOCKPERF_PERF_BOOST);
+    // Turned off: nothing, whatever the profile.
+    profile.mode = DockPerfMode_Handheld;
     in.enabled = false;
     policy_report(&state, &in, &op, &perf);
     assert(op == DOCKPERF_REPORT_PASSTHROUGH && perf == DOCKPERF_REPORT_PASSTHROUGH);
