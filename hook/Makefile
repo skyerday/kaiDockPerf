@@ -8,13 +8,13 @@ KAIHEN_INCLUDE ?= ../third_party/kaihen/libkaihen/include
 include $(LIBOUNCE)/switch2_cpu.mk
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 OUT := build
-# -ffixed-x18: x18 is the platform's register (as kaiHEN's attach keeps it); the hooks and the frame
-# counter's watchers run on the game's own threads, between the game and its SDK.
+# -ffixed-x18: x18 is the platform's register (as kaiHEN's attach keeps it); the hooks run
+# on the game's own threads, between the game and its SDK.
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIC -ffixed-x18
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -fvisibility=hidden \
     -ffunction-sections -fno-stack-protector -MMD -MP \
     -D__SWITCH__ -D__SWITCH2__ -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
-OBJECTS := $(OUT)/crt0.o $(OUT)/hook.o $(OUT)/sampler.o $(OUT)/fps.o
+OBJECTS := $(OUT)/crt0.o $(OUT)/hook.o
 
 all: $(OUT)/subsdk
 
