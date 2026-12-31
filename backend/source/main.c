@@ -26,6 +26,7 @@
 #define CONFIG_PATH "sdmc:/kaihen/config/dockperf.ini"
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
+#define MODULE_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/core.nso"
 #define NO_APPLICATION_RESULT 0x20f
 #define HEARTBEAT_MS 60000u
 #define MAX_MODULES 16
@@ -52,9 +53,10 @@ typedef struct {
 } Connection;
 
 typedef struct {
-    Connection firmware, pmdmnt, pdm, psm, apm, clocks, ts, soc_sensor, ldr, ro;
+    Connection firmware, pmdmnt, pdm, psm, apm, clocks, ts, soc_sensor, ldr, ro, modules;
     TsSession soc_session;
     Service ro_service;
+    Service modules_session; // HEN's: games get the module folder while it is open
     ClkrstSession clock_session[ClockCount];
     Connection clock[ClockCount];
 } Services;
@@ -125,6 +127,29 @@ static Result initialize_ro(void)
     return kaihenOpenProcessMemoryService(&shared.services->ro_service);
 }
 
+// Has kaiHEN add the module folder to the games that start from now on, until this session closes. The
+// game list is kaihen.ini's: only a game that loads kaiHEN's attach module gets plugins' modules.
+// Just after a restart HEN may still hold the last run's folder (AlreadyInitialized): the main loop
+// tries again at the next sample.
+static Result initialize_modules(void)
+{
+    Service ro, *hen = &shared.services->modules_session;
+    Result rc = smGetService(&ro, "ldr:ro");
+    if (R_FAILED(rc))
+        return rc;
+    rc = kaihenAttachProcess(&ro);
+    if (R_SUCCEEDED(rc))
+        rc = kaihenOpenHomebrewSession(&ro, hen);
+    serviceClose(&ro);
+    if (R_FAILED(rc))
+        return rc;
+    static const HenGameModuleFolder folder = { .path = DOCKPERF_MODULE_FOLDER };
+    rc = henAddGameModules(hen, &folder);
+    if (R_FAILED(rc))
+        serviceClose(hen);
+    return rc;
+}
+
 static void disconnect_services(Services *services)
 {
     for (int i = 0; i < ClockCount; i++) {
@@ -138,6 +163,8 @@ static void disconnect_services(Services *services)
         tsExit();
     if (services->clocks.open)
         clkrstExit();
+    if (services->modules.open)
+        serviceClose(&services->modules_session);
     if (services->ro.open)
         serviceClose(&services->ro_service);
     if (services->ldr.open)
@@ -152,7 +179,7 @@ static void disconnect_services(Services *services)
         pmdmntExit();
     services->soc_sensor.open = services->ts.open = services->clocks.open = services->ro.open = false;
     services->ldr.open = services->apm.open = services->psm.open = services->pdm.open = false;
-    services->pmdmnt.open = false;
+    services->pmdmnt.open = services->modules.open = false;
 }
 
 static const PcvModuleId clock_modules[ClockCount] = { PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC };
@@ -743,7 +770,8 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
 {
     FILE *discard = fmemopen(discard_buffer, sizeof(discard_buffer), "w");
     FILE *log = sink->stage;
-    fprintf(log, "schema=dockperf1 backend_version=%d protocol=%d\n", BACKEND_VERSION, DOCKPERF_PROTOCOL_VERSION);
+    fprintf(log, "schema=dockperf1 backend_version=%d protocol=%d module_file=%d\n", BACKEND_VERSION,
+            DOCKPERF_PROTOCOL_VERSION, access(MODULE_PATH, F_OK) == 0);
 
     static SeenList seen;
     {
@@ -806,6 +834,9 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         connect_service(&services->clocks, clkrstInitialize, "clkrst", log, elapsed_ms);
         connect_service(&services->ldr, ldrDmntInitialize, "ldr_dmnt", log, elapsed_ms);
         connect_service(&services->ro, initialize_ro, "ro_dmnt", log, elapsed_ms);
+        // A kaiHEN before 1.0.0 does not have the command, and will not get it while this runs.
+        if (services->modules.result != KAIHEN_RESULT_UNKNOWN_COMMAND)
+            connect_service(&services->modules, initialize_modules, "game_modules", log, elapsed_ms);
         connect_clocks(services);
         mutexLock(&shared.lock);
         for (int i = 0; i < ClockCount; i++)
@@ -939,6 +970,7 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
                      (hold.holding ? DockPerfStatus_Holding : 0) | (hold.hot ? DockPerfStatus_Hot : 0) |
                      (hold.failed ? DockPerfStatus_Failed : 0) | (launch.registered ? DockPerfStatus_Module : 0),
             .report_op = op, .report_perf = perf, .mode = profile.mode, .source = source,
+            .modules_rc = services->modules.result,
         };
         const u8 *status_id = pid ? launch_build_id(&launch) : NULL;
         if (status_id)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# DockPerf's in-game module, build/subsdk: it replaces kaiHEN's attach module at
-# sdmc:/kaihen/bin/attach/subsdk. Built as kaiHEN's attach is. Run from the repository root:
+# DockPerf's in-game module, build/core.nso: installed in the plugin's folder, sdmc:/kaihen/plugins/dockperf,
+# which the backend has kaiHEN add to games. Built as kaiHEN's attach module is. Run from the repository root:
 #   make -C hook DEVKITPRO=/opt/devkitpro
 DEVKITPRO ?= /opt/devkitpro
 LIBOUNCE ?= $(DEVKITPRO)/libounce
@@ -16,7 +16,7 @@ CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -fvisibility=hidden \
     -D__SWITCH__ -D__SWITCH2__ -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
 OBJECTS := $(OUT)/crt0.o $(OUT)/hook.o
 
-all: $(OUT)/subsdk
+all: $(OUT)/core.nso
 
 $(OUT):
 	mkdir -p $@
@@ -35,11 +35,8 @@ $(OUT)/hook.elf: $(OBJECTS) hook.ld
 	    -Wl,-Bsymbolic -Wl,--exclude-libs=ALL \
 	    $(OBJECTS) -L$(LIBOUNCE)/lib -lounce_core -lc -lgcc -o $@
 
-# The frontend tells DockPerf's builds from kaiHEN's module by the plugin's name in the compressed file
-# (is_dockperf in ui/source/module.c).
-$(OUT)/subsdk: $(OUT)/hook.elf
+$(OUT)/core.nso: $(OUT)/hook.elf
 	$(DEVKITPRO)/tools/bin/elf2nso $< $@
-	@grep -aq dockperf $@ || { echo "$@: no plain 'dockperf' in the NSO"; rm -f $@; exit 1; }
 
 clean:
 	rm -rf $(OUT)

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only
-// From kaiHEN's attach module (GPL-2.0-only); DockPerf's module replaces it and keeps its work.
+// From kaiHEN's attach module (GPL-2.0-only); DockPerf's module is built the same way.
  * A module that rtld loads as a game's subsdk: text, read-only data and
  * read-write data in their own pages, MOD0 in the read-only data. The
  * symbols this script defines stay inside the module. */

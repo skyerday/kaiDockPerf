@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// From kaiHEN's attach module (GPL-2.0-only); DockPerf's module replaces it and keeps its work.
+// From kaiHEN's attach module (GPL-2.0-only); DockPerf's module is built the same way.
 // The start of a module that rtld loads as a game's subsdk: the word at
 // offset 4 locates MOD0, which tells rtld where the module's dynamic section,
 // BSS and module object are. rtld relocates the module, binds its imports

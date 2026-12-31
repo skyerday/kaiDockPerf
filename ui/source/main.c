@@ -31,9 +31,6 @@ static int screen_columns = 80, screen_rows = 45;
 #define COLUMNS screen_columns
 #define ROWS (screen_rows - 1)
 
-// The module this frontend installs: hook/build/subsdk, bundled by source/module_blob.s.
-extern const uint8_t dockperf_module_start[], dockperf_module_end[];
-
 typedef enum { ScreenMenu, ScreenStatus, ScreenGames, ScreenEditor, ScreenModule, ScreenPlugins, ScreenLog } Screen;
 #define MENU_ITEMS 6
 
@@ -214,7 +211,7 @@ static void reload(void)
     name_from_system();
     free(app.kaihen_ini);
     app.kaihen_ini = read_text(KAIHEN_INI_PATH);
-    module_inspect(MODULE_DIR, dockperf_module_start + 0x40, &app.module);
+    module_inspect(CORE_PATH, ATTACH_DIR, &app.module);
 }
 
 //----------------------------------------------------------------------------- drawing
@@ -258,6 +255,11 @@ static void draw_menu(void)
     if (app.client.state == ClientOffline)
         printf("\nThe backend did not answer (0x%08X). Edits go to dockperf.ini directly.\n",
                (unsigned)app.client.open_rc);
+    if (!app.module.core)
+        printf("\n\x1b[31mcore.nso, the in-game module, is missing from kaihen/plugins/dockperf.\x1b[0m\n");
+    if (app.module.attach == AttachDockPerf)
+        printf("\n\x1b[33mAn older DockPerf's module is in the place of kaiHEN's:\n"
+               "choose Restore in Module and whitelist.\x1b[0m\n");
     footer("A open");
 }
 
@@ -308,6 +310,8 @@ static void draw_status(void)
     printf("Hold        %s%s%s\n", s.flags & DockPerfStatus_Holding ? "holding" : "not holding",
            s.flags & DockPerfStatus_Hot ? ", too hot" : "", s.flags & DockPerfStatus_Failed ? ", failed" : "");
     printf("Module      %s\n", s.flags & DockPerfStatus_Module ? "registered" : "not registered");
+    if (s.modules_rc)
+        printf("            \x1b[31mkaiHEN does not add it to games (0x%08X)\x1b[0m\n", (unsigned)s.modules_rc);
     printf("\nLog         %s, %llu bytes on SD, %u lines lost\n", log.enabled ? "on" : "off",
            (unsigned long long)log.sd_size, (unsigned)log.lost);
     printf("\n\x1b[37mWhile this app runs, the program above is the one hbmenu runs in.\x1b[0m\n");
@@ -410,16 +414,6 @@ static void draw_editor(void)
                     : "Left/Right change   A select   B back");
 }
 
-static const char *module_state_text(const ModuleInfo *info)
-{
-    switch (info->state) {
-        case ModuleCurrent: return "this DockPerf build";
-        case ModuleDockPerf: return "another DockPerf build: Install replaces it";
-        case ModuleKaihen: return "kaiHEN's module (DockPerf not installed)";
-        default: return "missing";
-    }
-}
-
 #define CANDIDATES_MAX (KAIHEN_INI_MAX_GAMES + GAMES_MAX + INSTALLED_MAX)
 
 static void add_candidate(uint64_t *out, unsigned *count, unsigned max, uint64_t id)
@@ -473,36 +467,40 @@ static void program_label(uint64_t id, char *out, unsigned size)
     snprintf(out, size, "(not played yet)");
 }
 
-#define MODULE_ACTIONS 3   // install, restore, [modules] attach
+#define MODULE_ACTIONS 2   // restore, [modules] attach
 #define WHITELIST_ROWS 20
 
 static void draw_module(void)
 {
     header("Module and whitelist");
-    char carried[33], installed[33];
-    hex(dockperf_module_start + 0x40, DOCKPERF_BUILD_ID_SIZE, carried);
-    hex(app.module.build_id, DOCKPERF_BUILD_ID_SIZE, installed);
-    printf("Installed   %s\n", module_state_text(&app.module));
-    if (app.module.state != ModuleMissing)
-        printf("            build ID %s\n", installed);
-    printf("This app    build ID %s\n", carried);
-    printf("kaiHEN's    %s\n\n", app.module.state == ModuleKaihen ? "installed"
-                              : app.module.backup              ? "kept as subsdk.kaihen"
-                              : app.module.old_build           ? "subsdk_fps (from a kaiHEN before 1.0.0)"
-                                                               : "none kept");
+    char id[33];
+    hex(app.module.core_build_id, DOCKPERF_BUILD_ID_SIZE, id);
+    if (app.module.core)
+        printf("Module      core.nso, build ID %s\n", id);
+    else
+        printf("Module      \x1b[31mcore.nso is missing from kaihen/plugins/dockperf\x1b[0m\n");
+    DockPerfStatus status;
+    if (!client_status(&app.client, &status))
+        printf("            games get it only while the backend runs\n");
+    else if (status.modules_rc)
+        printf("            \x1b[31mkaiHEN does not add it to games (0x%08X)\x1b[0m\n", (unsigned)status.modules_rc);
+    else
+        printf("            kaiHEN adds it to the games below\n");
+    printf("kaiHEN's    %s\n\n",
+           app.module.attach == AttachKaihen ? "bin/attach/subsdk in place"
+           : app.module.attach == AttachMissing ? "\x1b[31mbin/attach/subsdk is missing\x1b[0m"
+           : app.module.backup ? "\x1b[33mreplaced by an older DockPerf: Restore puts it back\x1b[0m"
+                               : "\x1b[33mreplaced by an older DockPerf, none kept: copy kaiHEN's subsdk\x1b[0m");
     row_marker(app.module_row == 0);
-    printf("[ Install this DockPerf module ]\x1b[0m\n");
-    row_marker(app.module_row == 1);
-    printf("[ Restore kaiHEN's module ]\x1b[0m\n");
-    printf("\x1b[37mA module change applies when the game starts again.\x1b[0m\n\n");
+    printf("[ Restore kaiHEN's module ]\x1b[0m\n\n");
 
-    // kaiHEN loads attach into every game when kaihen.ini does not say otherwise, and
-    // DockPerf's module is attach: the whitelist below only holds with [modules] attach = 0.
+    // kaiHEN adds modules, its own and DockPerf's, to every game when kaihen.ini does not say
+    // otherwise: the whitelist below only holds with [modules] attach = 0.
     const int setting = kaihen_ini_global_attach_setting(app.kaihen_ini);
     const int global = kaihen_ini_global_attach(app.kaihen_ini);
-    row_marker(app.module_row == 2);
+    row_marker(app.module_row == 1);
     printf("[ [modules] attach = %d%s ]\x1b[0m%s\n", global, setting < 0 ? " (not set: kaiHEN's default)" : "",
-           global ? "  \x1b[31mevery game loads the module, the one\n  that starts Kaihen too: A sets 0\x1b[0m"
+           global ? "  \x1b[31mevery game loads the modules, the one\n  that starts Kaihen too: A sets 0\x1b[0m"
                   : "  only the games below");
     printf("Whitelist (kaihen.ini): games that load the module.\n");
     static uint64_t ids[CANDIDATES_MAX];
@@ -894,7 +892,7 @@ static void module_input(u64 down)
         }
         return;
     }
-    if ((down & HidNpadButton_A) && app.module_row == 2) {
+    if ((down & HidNpadButton_A) && app.module_row == 1) {
         const bool attach = kaihen_ini_global_attach(app.kaihen_ini) != 1;
         char *next = kaihen_ini_set_global_attach(app.kaihen_ini, attach);
         if (next && write_text(KAIHEN_INI_PATH, next)) {
@@ -909,18 +907,13 @@ static void module_input(u64 down)
     }
     if (down & HidNpadButton_A) {
         const char *error = "";
-        bool ok;
-        if (app.module_row == 0)
-            ok = module_install(MODULE_DIR, dockperf_module_start,
-                                (size_t)(dockperf_module_end - dockperf_module_start), &error);
-        else
-            ok = module_restore(MODULE_DIR, &error);
-        if (ok)
-            say(app.module_row == 0 ? "Installed. Start the game again to load it."
-                                    : "Restored kaiHEN's module.");
+        if (app.module.attach == AttachKaihen)
+            say("kaiHEN's module is in place already.");
+        else if (module_restore(ATTACH_DIR, &error))
+            say("Restored kaiHEN's module. Games started from now on load it.");
         else
             say("Failed: %s", error);
-        module_inspect(MODULE_DIR, dockperf_module_start + 0x40, &app.module);
+        module_inspect(CORE_PATH, ATTACH_DIR, &app.module);
     }
     if (down & HidNpadButton_B)
         app.screen = ScreenMenu;

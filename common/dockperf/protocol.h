@@ -10,6 +10,9 @@
 // refuses a version 1 module, one that an older DockPerf left as kaiHEN's bin/attach/subsdk: it then
 // only attaches the game, and does not hook it beside the current module.
 #define DOCKPERF_PROTOCOL_VERSION 2
+// The plugin's folder, as kaiHEN names it: games get its core.nso, the in-game module, while the
+// backend runs (henAddGameModules).
+#define DOCKPERF_MODULE_FOLDER "/kaihen/plugins/" DOCKPERF_PLUGIN_NAME
 #define DOCKPERF_MAILBOX_MAGIC 0x46504b44u // "DKPF"
 #define DOCKPERF_BUILD_ID_SIZE 16
 
@@ -98,6 +101,8 @@ typedef struct {
     uint8_t report_op, report_perf;
     uint8_t mode;     // the profile's DockPerfMode
     uint8_t source;   // DockPerfKeyKind the profile came from
+    uint32_t modules_rc; // adding DOCKPERF_MODULE_FOLDER to games: 0 when kaiHEN took it
+    uint32_t reserved;
 } DockPerfStatus;
 
 typedef struct {

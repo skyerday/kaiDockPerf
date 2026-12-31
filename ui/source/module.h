@@ -1,32 +1,29 @@
-// The in-game module in kaiHEN's attach folder (sdmc:/kaihen/bin/attach): subsdk. Installing DockPerf's
-// keeps kaiHEN's as subsdk.kaihen. The frontend carries the module it installs.
+// DockPerf's in-game module (core.nso in the plugin's folder) and kaiHEN's attach module
+// (sdmc:/kaihen/bin/attach/subsdk). DockPerf before 0.5.0 put its module in place of kaiHEN's and kept
+// that one as subsdk.kaihen: Restore undoes it.
 #pragma once
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #include <dockperf/protocol.h>
 
-#define MODULE_DIR "sdmc:/kaihen/bin/attach"
+#define ATTACH_DIR "sdmc:/kaihen/bin/attach"
+#define CORE_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/core.nso"
 
 typedef enum {
-    ModuleMissing,  // no subsdk
-    ModuleCurrent,  // this frontend's module
-    ModuleDockPerf, // another DockPerf build
-    ModuleKaihen,   // any other file: kaiHEN's module
-} ModuleState;
+    AttachMissing,  // no subsdk: plugins cannot reach a game without a module of its own
+    AttachKaihen,   // kaiHEN's module
+    AttachDockPerf, // the module of a DockPerf before 0.5.0
+} AttachState;
 
 typedef struct {
-    ModuleState state;
+    bool core;          // core.nso is there, and is an NSO
+    uint8_t core_build_id[DOCKPERF_BUILD_ID_SIZE];
+    AttachState attach;
     bool backup;        // subsdk.kaihen exists
-    bool old_build;     // subsdk_fps exists, kaiHEN's default build from 94ad64a5 until 1.0.0
-    uint8_t build_id[DOCKPERF_BUILD_ID_SIZE];
 } ModuleInfo;
 
-void module_inspect(const char *dir, const uint8_t *carried_build_id, ModuleInfo *out);
-// Installs data as subsdk. A subsdk that is not a DockPerf build is kaiHEN's: it is kept as
-// subsdk.kaihen, in place of one kept from an earlier kaiHEN. On failure *error says why.
-bool module_install(const char *dir, const void *data, size_t size, const char **error);
-// Puts kaiHEN's module back as subsdk: subsdk.kaihen, or without it a copy of subsdk_fps. Nothing
-// changes when subsdk is kaiHEN's already. Refused with neither file.
-bool module_restore(const char *dir, const char **error);
+void module_inspect(const char *core_path, const char *attach_dir, ModuleInfo *out);
+// Puts kaiHEN's module, subsdk.kaihen, back as subsdk. Nothing changes when subsdk is kaiHEN's
+// already. On failure *error says why.
+bool module_restore(const char *attach_dir, const char **error);

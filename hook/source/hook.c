@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// DockPerf's in-game module. It replaces kaiHEN's attach module (sdmc:/kaihen/bin/attach/subsdk),
-// which LayeredFS adds to games, and first does that module's work: it gives RO the game's process
-// handle. Then it asks the DockPerf backend what to do and points the game's imports of nn::oe's mode
+// DockPerf's in-game module, core.nso in the plugin's folder. While the backend runs, LayeredFS adds
+// it to games after kaiHEN's attach module (henAddGameModules). It binds an ldr:ro session of its own
+// to the game, for a HEN session and for writes to read-only pages. Then it asks the DockPerf backend what to do and points the game's imports of nn::oe's mode
 // queries at functions here, which report the mode the backend sets in the mailbox below.
 //
 // rtld runs dockperfHookInit (DT_INIT) after relocating the game's modules, before the game's
@@ -415,8 +415,8 @@ static void connect_backend(Service *ro);
 
 __attribute__((visibility("hidden"))) void dockperfHookInit(void)
 {
-    // kaiHEN's attach: RO holds the game's handle while this session stays open, which is for the
-    // rest of the game's life.
+    // As kaiHEN's attach does. The session stays open for the rest of the game's life, so RO finds the
+    // game for the backend by this module's session as well as by attach's.
     static Service ro;
     Handle session = INVALID_HANDLE;
     bool attached = false;

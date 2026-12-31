@@ -1,6 +1,5 @@
-# DockPerf's frontend, dockperf-ui.nro: a text console app started from hbmenu. It carries the
-# in-game module (../hook/build/subsdk), so build the hook first. Run from the repository root:
-#   make -C hook DEVKITPRO=/opt/devkitpro
+# DockPerf's frontend, dockperf-ui.nro: a text console app started from hbmenu. Run from the
+# repository root:
 #   make -C ui DEVKITPRO=/opt/devkitpro
 DEVKITPRO ?= /opt/devkitpro
 LIBOUNCE ?= $(DEVKITPRO)/libounce
@@ -11,7 +10,6 @@ TARGET := dockperf-ui
 OUT := build
 # The release's version, in the nacp and on the app's menu. tools/release.sh passes it.
 VERSION ?= 0.4.0
-MODULE := ../hook/build/subsdk
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP \
     -D__SWITCH__ -D__SWITCH2__ -DUI_VERSION=\"$(VERSION)\" -I../common -I$(KAIHEN_INCLUDE) -I$(LIBOUNCE)/include
@@ -19,7 +17,7 @@ LDFLAGS := $(ARCH) -specs=$(LIBOUNCE)/switch.specs -Wl,--gc-sections
 LIBS := -L$(LIBOUNCE)/lib -lnx
 
 OBJS := $(OUT)/main.o $(OUT)/client.o $(OUT)/games.o $(OUT)/kaihen_ini.o $(OUT)/module.o \
-    $(OUT)/rates.o $(OUT)/installed.o $(OUT)/plugins.o $(OUT)/config.o $(OUT)/seen.o $(OUT)/module_blob.o
+    $(OUT)/rates.o $(OUT)/installed.o $(OUT)/plugins.o $(OUT)/config.o $(OUT)/seen.o
 
 all: $(OUT)/$(TARGET).nro
 
@@ -31,12 +29,6 @@ $(OUT)/%.o: source/%.c | $(OUT)
 
 $(OUT)/%.o: ../backend/source/%.c | $(OUT)
 	$(PREFIX)gcc $(CFLAGS) -c $< -o $@
-
-$(OUT)/module_blob.o: source/module_blob.s $(MODULE) | $(OUT)
-	$(PREFIX)gcc $(ARCH) -Wa,-I$(dir $(MODULE)) -c $< -o $@
-
-$(MODULE):
-	$(error Build the module first: make -C hook)
 
 $(OUT)/$(TARGET).elf: $(OBJS)
 	$(PREFIX)gcc $(LDFLAGS) $^ $(LIBS) -o $@

@@ -1,5 +1,5 @@
-// Host checks for the frontend's file handling: kaihen.ini's whitelist, the module install and
-// restore, game names from KaiVesper folders, the clock rates offered, and the plugin folders. Run tests/run.sh.
+// Host checks for the frontend's file handling: kaihen.ini's whitelist, the restore
+// of kaiHEN's module, game names from KaiVesper folders, the clock rates offered, and the plugin folders. Run tests/run.sh.
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,12 +114,12 @@ static void assert_module(const char *path, const uint8_t *expected)
 
 static void test_module(void)
 {
-    char attach[300], module[400], backup[400], temp[400];
+    char attach[300], module[400], backup[400], core[400];
     snprintf(attach, sizeof(attach), "%s/attach", dir);
     mkdir(attach, 0777);
     snprintf(module, sizeof(module), "%s/subsdk", attach);
     snprintf(backup, sizeof(backup), "%s/subsdk.kaihen", attach);
-    snprintf(temp, sizeof(temp), "%s/subsdk.tmp", attach);
+    snprintf(core, sizeof(core), "%s/core.nso", dir);
     uint8_t kaihen[0x100], newer_kaihen[0x100], ours[0x100], older[0x100];
     make_nso(kaihen, 0x10, false);
     make_nso(newer_kaihen, 0x18, false);
@@ -128,79 +128,46 @@ static void test_module(void)
     ModuleInfo info;
     const char *error = NULL;
 
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleMissing && !info.backup);
+    module_inspect(core, attach, &info);
+    assert(!info.core && info.attach == AttachMissing && !info.backup);
     assert(!module_restore(attach, &error) && error);
 
-    // First install: kaiHEN's module becomes the backup.
+    // A clean install: kaiHEN's module is in place, and Restore changes nothing.
+    write_file(core, ours, sizeof(ours));
     write_file(module, kaihen, sizeof(kaihen));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen && info.build_id[0] == 0x10);
-    assert(module_install(attach, older, sizeof(older), &error));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleDockPerf && info.build_id[0] == 0x30 && info.backup);
-
-    // A later install replaces the DockPerf build and keeps kaiHEN's backup.
-    assert(module_install(attach, ours, sizeof(ours), &error));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleCurrent && info.backup);
-    assert_module(backup, kaihen);
-
-    // A kaiHEN update puts its module over DockPerf's: Restore leaves it alone, the older backup
-    // does not come back, and the next install keeps the new one.
-    write_file(module, newer_kaihen, sizeof(newer_kaihen));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen && info.backup);
-    assert(module_restore(attach, &error));
-    assert_module(module, newer_kaihen);
-    assert(module_install(attach, ours, sizeof(ours), &error));
-    assert_module(module, ours);
-    assert_module(backup, newer_kaihen);
-
-    // Restore: kaiHEN's module is back, no backup left.
-    assert(module_restore(attach, &error));
-    assert_module(module, newer_kaihen);
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen && !info.backup);
-    assert(access(temp, F_OK) != 0);
-}
-
-// An SD card that had kaiHEN 94ad64a5: its subsdk_fps is still there, and DockPerf's install of then
-// kept no backup.
-static void test_module_old_build(void)
-{
-    char attach[300], module[400], fps_path[400], backup[400];
-    snprintf(attach, sizeof(attach), "%s/attach2", dir);
-    mkdir(attach, 0777);
-    snprintf(module, sizeof(module), "%s/subsdk", attach);
-    snprintf(fps_path, sizeof(fps_path), "%s/subsdk_fps", attach);
-    snprintf(backup, sizeof(backup), "%s/subsdk.kaihen", attach);
-    uint8_t fps[0x100], kaihen[0x100], ours[0x100], older[0x100];
-    make_nso(fps, 0x50, false);
-    make_nso(kaihen, 0x10, false);
-    make_nso(ours, 0x20, true);
-    make_nso(older, 0x30, true);
-    write_file(fps_path, fps, sizeof(fps));
-    write_file(module, older, sizeof(older));
-    ModuleInfo info;
-    const char *error = NULL;
-
-    // Without a kaiHEN update: subsdk_fps is what there is to restore, and it stays.
-    assert(module_install(attach, ours, sizeof(ours), &error));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleCurrent && !info.backup && info.old_build);
-    assert(module_restore(attach, &error));
-    assert_module(module, fps);
-    assert_module(fps_path, fps);
-
-    // Updated to 1.0.0: its module is the one kept and restored, not the stale subsdk_fps.
-    write_file(module, kaihen, sizeof(kaihen));
-    module_inspect(attach, ours + 0x40, &info);
-    assert(info.state == ModuleKaihen);
-    assert(module_install(attach, ours, sizeof(ours), &error));
-    assert_module(backup, kaihen);
+    module_inspect(core, attach, &info);
+    assert(info.core && info.core_build_id[0] == 0x20 && info.attach == AttachKaihen && !info.backup);
     assert(module_restore(attach, &error));
     assert_module(module, kaihen);
+
+    // Updated from 0.4.0: its module stands in for kaiHEN's.
+    assert(rename(module, backup) == 0);
+    write_file(module, older, sizeof(older));
+    module_inspect(core, attach, &info);
+    assert(info.attach == AttachDockPerf && info.backup);
+    assert(module_restore(attach, &error));
+    assert_module(module, kaihen);
+    module_inspect(core, attach, &info);
+    assert(info.attach == AttachKaihen && !info.backup);
+
+    // A kaiHEN update already replaced it: the older backup does not come back.
+    write_file(backup, kaihen, sizeof(kaihen));
+    write_file(module, newer_kaihen, sizeof(newer_kaihen));
+    assert(module_restore(attach, &error));
+    assert_module(module, newer_kaihen);
+    assert_module(backup, kaihen);
+
+    // No kaiHEN module kept: DockPerf's stays, and the error says what to copy.
+    unlink(backup);
+    write_file(module, older, sizeof(older));
+    error = NULL;
+    assert(!module_restore(attach, &error) && error);
+    assert_module(module, older);
+
+    // Not an NSO.
+    write_file(core, "x", 1);
+    module_inspect(core, attach, &info);
+    assert(!info.core);
 }
 
 static void test_games(void)
@@ -379,7 +346,6 @@ int main(void)
     assert(mkdtemp(dir));
     test_kaihen_ini();
     test_module();
-    test_module_old_build();
     test_games();
     test_rates();
     test_plugins();
