@@ -51,10 +51,10 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Copy the contents of \`sd/\` to the root of the SD card, reboot and start Kaihen, then
-          open DockPerf from hbmenu and tick your games in **Module and whitelist**. See \`INSTALL.txt\` and the README.
+          open DockPerf from hbmenu and set your games to docked on the **Games** page. See \`INSTALL.txt\` and the README.
 
-          Needs kaiHEN 1.0.0 or later, with \`[modules] attach = 0\` in kaihen.ini (see the README,
-          "Updating": from 0.4.0 or earlier, choose Restore once). Built against that kaiHEN (third_party/kaihen, whose
+          Needs kaiHEN 1.0.0 or later. Updating from 0.4.0 or earlier: choose Restore once on the
+          **Module** page (README, "Updating"). Built against that kaiHEN (third_party/kaihen, whose
           libkaihen is installed in the devkit image) with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`.
 
           **Read the disclaimer in the README before installing.** Use at your own risk.

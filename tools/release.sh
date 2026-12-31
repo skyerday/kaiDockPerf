@@ -36,14 +36,14 @@ Copy the contents of sd/ to the root of the SD card:
   sd/kaihen/plugins/dockperf/       backend plugin and in-game module (dockperf.nso, core.nso, toolbox.json)
   sd/switch/dockperf-ui.nro        frontend, started from hbmenu
 
-Reboot and start Kaihen, then open DockPerf from hbmenu and tick your games in "Module and
-whitelist": see README.md, "First use".
+Reboot and start Kaihen, then open DockPerf from hbmenu and set your games to
+"docked" on the Games page: see README.md, "First use".
 
-Needs kaiHEN 1.0.0 or later, with [modules] attach = 0 in sdmc:/kaihen/config/kaihen.ini: kaiHEN's
-default is 1, and then every game loads the modules, the one that starts Kaihen too.
+Needs kaiHEN 1.0.0 or later. kaihen.ini needs nothing for DockPerf. If a game other than
+Civilization VII starts your Kaihen, first exclude it on the Module page.
 
-Updating from DockPerf 0.4.0 or earlier: choose Restore in "Module and whitelist" once, to put
-kaiHEN's own attach module back. See README.md, "Updating".
+Updating from DockPerf 0.4.0 or earlier: choose Restore on the Module page once, to put kaiHEN's own
+attach module back, and only then take the whitelist out of kaihen.ini. See README.md, "Updating".
 
 Read the disclaimer in README.md first.
 EOF

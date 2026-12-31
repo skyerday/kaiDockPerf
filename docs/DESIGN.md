@@ -24,7 +24,8 @@ most in one reboot first**, before any other concern.
 | Change | Applies | Reboot |
 |---|---|---|
 | The backend, `kaihen/plugins/dockperf/dockperf.nso` | Loaded when Kaihen starts; kaiHEN also restarts it on request (`henRunPluginAction`, the frontend's Plugins page) and on a HEN reload | No: restart it on the Plugins page |
-| `kaihen/config/kaihen.ini` (adding a game to the whitelist, for example) | Read when HEN starts, and at a HEN reload | No: reload HEN on the Plugins page |
+| `kaihen/plugins/dockperf/exceptions.txt` | Read at every game launch | No |
+| `kaihen/config/kaihen.ini` | Read when HEN starts, and at a HEN reload | No: reload HEN on the Plugins page |
 | The in-game module, `kaihen/plugins/dockperf/core.nso` | Read from the SD card at every game launch | No: start the game again |
 | Mods in `kaihen/contents/`, `exefs_patches/` | Read at every game launch | No |
 | `dockperf.ini` | Read again by the backend at every sample | No. Editing it by hand means closing the game first, so in practice it applies at the next launch |
@@ -42,8 +43,8 @@ Sources: kaiHEN's `layeredfs/codefs_mount.cpp` (checks `AttachModulePath` at eve
    again. The backend still tells the module how to behave in its `ModuleRegister` reply.
 3. **No test switches in a release.** Versions before 0.5.0 had a `[test]` section in `dockperf.ini`
    that chose between alternatives; the first console tests needed none of them.
-4. **The first reboot sets up everything.** The backend goes on the SD card and the games to
-   test go in `kaihen.ini`'s whitelist, so later tests do not touch `kaihen.ini`.
+4. **Changes to the games apply without a reboot.** Which games load the module is in a file kaiHEN
+   reads at every launch, not in `kaihen.ini`.
 5. **The backend must never crash**: a crash means a reboot. Host tests cover every setting and
    error path before a console test. A failed service call is logged, not fatal, and no setting
    makes the backend exit (turning it off with `enabled = 0` keeps it running). It exits only
@@ -104,8 +105,8 @@ does not ask `nn::oe` for the mode.
 | Part | Form | Does |
 |---|---|---|
 | `dockperf` | kaiHEN plugin NSO publishing IPC with `pluginRuntimeInitializeWithService`. | Reads power, focus, temperature and clocks. Sets the clocks and the reported mode from each game's settings. Owns the settings file and the log. Serves the frontend and the module. |
-| `dockperf-hook` | A module in the game (subsdk), `core.nso` in the plugin's folder. While the backend runs, LayeredFS adds it to the Switch 2 games in `kaihen.ini`'s whitelist, after kaiHEN's attach module. Built as attach is: no startup files, entered through `DT_INIT`, no exported symbols. | Before the game's `main`, rewrites import slots so `nn::oe`'s mode queries return what the backend says, and adds the system notifications when the mode changes. |
-| `dockperf-ui` | NRO started from hbmenu. | Shows the state, edits the default and each game's exception, shows whether the module is added to games, edits the whitelist, shows the log. Edits the settings file itself when the backend is not running. |
+| `dockperf-hook` | A module in the game (subsdk), `core.nso` in the plugin's folder. While the backend runs, LayeredFS adds it to games after kaiHEN's attach module, except those in `exceptions.txt`. Built as attach is: no startup files, entered through `DT_INIT`, no exported symbols. | Before the game's `main`, rewrites import slots so `nn::oe`'s mode queries return what the backend says, and adds the system notifications when the mode changes. |
+| `dockperf-ui` | NRO started from hbmenu. | Shows the state, edits the default and each game's exception, shows and edits which games load the module, shows the log. Edits the settings file itself when the backend is not running. |
 | `common/dockperf/protocol.h` | Shared header | IPC commands, structures, the mailbox layout and version numbers, shared by all three. |
 
 Files on the SD card:
@@ -114,6 +115,7 @@ Files on the SD card:
 |---|---|
 | Backend | `sdmc:/kaihen/plugins/dockperf/dockperf.nso`, with `toolbox.json` |
 | Module | `sdmc:/kaihen/plugins/dockperf/core.nso` |
+| Games it stays out of | `sdmc:/kaihen/plugins/dockperf/exceptions.txt` |
 | Frontend | `sdmc:/switch/dockperf-ui.nro` |
 | Settings | `sdmc:/kaihen/config/dockperf.ini` |
 | Games seen | `sdmc:/kaihen/config/dockperf-seen.ini` |
@@ -260,34 +262,31 @@ power loss never leaves half a file). A running game picks up the change at the 
 One file on the SD card for every game, `core.nso` in the plugin's own folder. The backend opens a HEN
 session and gives kaiHEN that folder (`henAddGameModules`, new in kaiHEN 1.0.0). While the session is
 open, LayeredFS adds `core.nso` to every game that gets kaiHEN's own attach module, in the subsdk slot
-after it. So `kaihen.ini`'s **whitelist** names the games: `[modules] attach = 0`, and a
-`[game.<program ID>]` section with `attach = 1` for each game.
+after it. That is every 64-bit game of both consoles, unless `kaihen.ini` turns `attach` off.
 
-```ini
-[modules]
-attach = 0                  ; no game loads the module unless listed
+`exceptions.txt` in the same folder names the games it stays out of, one `X<program ID>` to a line.
+kaiHEN reads it at every launch.
 
-[game.<program ID, 16 hex digits>]
-attach = 1                  ; a game DockPerf handles
-```
+**The game that starts Kaihen must be in it** (Civilization VII, for CivSwitchFS). On 2026-12-03 the
+module of DockPerf 0.2, then in the place of kaiHEN's, crashed Civilization when CivSwitchFS started
+Kaihen. On 2026-12-31 Kaihen started from it with kaiHEN 1.0.0's own attach module in the game,
+`attach` at its default and DockPerf's module kept out by this line. So before it gives kaiHEN the
+folder, the backend checks for the line and adds it when it is missing; when it cannot, it does not give
+kaiHEN the folder, and tries again at the next sample.
 
-**Never whitelist the game that starts Kaihen** (Civilization VII, for CivSwitchFS). In a test on
-2026-12-03, global `attach = 1` with the DockPerf module crashed Civilization when CivSwitchFS
-started Kaihen; kaiHEN's module with `attach = 0` worked. Turning attach on globally also loads a
-module into every game (Switch 1 games too since 1.0.0), spreading the risk to all of them, so DockPerf always uses the whitelist.
-**kaiHEN 94ad64a5 turned `[modules] attach` on by default** (`hen/source/config.hpp`,
-`modules_attach = true`), so the line must be written: the frontend's Module page shows it in red
-while it is on or unset, and A writes `attach = 0`.
+Until 0.4.0 `kaihen.ini` was a whitelist (`[modules] attach = 0`, `attach = 1` per game), because the
+module stood in the place of kaiHEN's and had no other way to stay out of a game. Such a file still
+works, and limits the module to its games. DockPerf shows what it says and does not change it.
 
 | Topic | Detail |
 |---|---|
 | kaiHEN's attach module | Stays in place, and does its own work for cheat engines and other plugins. DockPerf's module binds an `ldr:ro` session of its own as well: it needs one for the HEN session and for `kaihenWriteCode`. |
 | Core load and frame rate | Not DockPerf's. Before 0.5.0 the module kept the core sampler and frame counter of kaiHEN 94ad64a5's attach for older versions of Status Monitor. With kaiHEN 1.0.0 a plugin reads the idle ticks itself, and the frame rate comes from a plugin's own game module (Lite Salt). |
-| Installing | Copying the plugin's folder. The backend adds it at its first sample and tries again at each later one until kaiHEN takes it (just after a restart HEN may still hold the last run's). The frontend adds the chosen games to the whitelist (global `attach` stays 0). HEN reads `kaihen.ini` when it starts or reloads. HEN keeps up to 64 game sections. |
+| Installing | Copying the plugin's folder. The backend adds it at its first sample and tries again at each later one until kaiHEN takes it (just after a restart HEN may still hold the last run's). |
 | Removing | Stopping the plugin is enough: its session closes, and games started from then on do not get the module. |
 | After a kaiHEN update | Nothing to do: `bin/attach/subsdk` is kaiHEN's. |
 | Updating from 0.4.0 or earlier | Those put their module in the place of `bin/attach/subsdk` and kept kaiHEN's as `subsdk.kaihen`. The frontend knows such a module by the plugin's name, `dockperf`, which stands uncompressed in it, and Restore puts kaiHEN's back. **Left in place, it would load beside `core.nso`, and each would hook the other's imports**, so that a game could go on reading docked after unplugging. The backend therefore refuses its registration (protocol 1): it only attaches the game. |
-| The whitelist's grain | Program IDs. A game run by KaiVesper has its host's ID, so whitelisting a host loads the module in every game it runs; a game there that should be left alone takes `[build.<build ID>] mode = system`: the module loads but installs no hooks. A game off the whitelist loads no module, so plugins that need attach do not work in it either. |
+| The list's grain | Program IDs. A game run by KaiVesper has its host's ID, so a line for a host stands for every game it runs. In a game whose mode is `system` the module loads but installs no hooks. |
 
 A game has ten subsdk slots for its own modules, its mod's, kaiHEN's and the plugins'. Stellar Blade
 has three of its own.
@@ -387,8 +386,8 @@ homebrew can use them), planned for later.
 | Status | Backend version, power, focus, clock rates, temperature, the hold, the module. |
 | Default settings | `[default]`'s mode, clocks and `notify`. Most people only need this page. |
 | Games | The games seen (`dockperf-seen.ini`), newest first, named as in "Identifying games". |
-| A game | Each key either "default" or its own value: mode (system / docked / handheld), CPU/GPU/memory rate, `notify`; and whether the game is on the whitelist. Clocks offer only rates read on the console (CPU 1523.2 and 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`, so the hold's read-back check finds the rate it wrote. |
-| Module and whitelist | Whether `core.nso` is there and kaiHEN adds it to games; whether `bin/attach/subsdk` is kaiHEN's, and Restore for one an older DockPerf replaced; the whitelist, toggled per game, from the games listed, seen, installed and KaiVesper's hosts. No global switch: global attach on is shown as a warning only. |
+| A game | Each key either "default" or its own value: mode (system / docked / handheld), CPU/GPU/memory rate, `notify`; and whether the module loads. Clocks offer only rates read on the console (CPU 1523.2 and 1702.4 MHz, GPU 1007.25 MHz, memory 3200 MHz) or `system`, so the hold's read-back check finds the rate it wrote. |
+| Module | Whether `core.nso` is there and kaiHEN adds it to games; whether `bin/attach/subsdk` is kaiHEN's, and Restore for one an older DockPerf replaced; `kaihen.ini`'s `attach`, read only; the games seen, named in either file, installed, and KaiVesper's hosts, each with whether the module loads and why not, toggled in `exceptions.txt`. The game that starts Kaihen cannot be toggled. |
 | Plugins | kaiHEN's plugin folders in start order with each one's state (`henGetPluginProcess`) and `plugin-status.txt` line; start, stop, restart, force stop (`henRunPluginAction`, followed with `henGetPluginActionStatus`); `flags/manual.flag`; HEN reload (`henReloadFromApplication`). Acting on DockPerf itself closes the frontend's backend session first and opens it again after. After a HEN reload every session of the app is gone, so it only asks to be closed from HOME. |
 | Log | The end of the log. |
 
@@ -436,7 +435,7 @@ See [TESTING.md](TESTING.md) for the test steps.
 | A game blocks in `PopNotificationMessage` or waits on the notification event instead of polling. | A change while running does not apply at once. | `notify = 0` for that game: it applies at launch only. |
 | A game reads the mode only at start. | Docked quality after unplugging, with the clocks already down. | Play such games on power, or accept a lower frame rate unplugged. |
 | `GetCurrentGraphicsScale` is a new Switch 2 API of unknown meaning. | Some games may pick their resolution from it. | Not hooked. If a game's quality does not change with the override, disassemble its use. |
-| An error in the module crashes the game. | Only whitelisted games. The game that starts Kaihen crashes with the module (seen with Civilization for CivSwitchFS). | The whitelist with global `attach = 0`, never listing the game that starts Kaihen. The module only rewrites jump slots, and its hooks do no IPC; without the backend or HEN, or with `system`, it installs no hooks. Take one game off the whitelist, or stop the plugin for all. |
+| An error in the module crashes the game. | The game that starts Kaihen crashed with it once (Civilization for CivSwitchFS). | `exceptions.txt` always keeps it out of that game. The module only rewrites jump slots, and its hooks do no IPC; without the backend or HEN, or with `system`, it installs no hooks. Keep it out of one game on the Module page, or stop the plugin for all. |
 | `docked` as the default for every game. | Some games misbehave docked. | The first default is `system`; once turned on, exceptions turn off games with problems. |
 | A KaiVesper host without `ldr:ro` permission. | The module cannot reach the backend: no quality override, the clocks still change. | Tested with the real host; use a host with full permissions (KaiVesper's Hosts page shows them). |
 | Frontend and backend on different protocol versions. | Wrong settings. | `GetVersion` and the mailbox carry versions; on a mismatch the frontend only reads. |

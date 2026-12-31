@@ -16,7 +16,8 @@ kaiHEN 目前不穩定。凡是要重新載入 kaiHEN 的變更，都得重開�
 | 變更 | 何時生效 | 要重開機 |
 |---|---|---|
 | 後端 `kaihen/plugins/dockperf/dockperf.nso` | Kaihen 啟動時載入；也可依要求重啟（`henRunPluginAction`，前端的 Plugins 頁），HEN reload 時也會重啟 | 不用：在 Plugins 頁重啟 |
-| `kaihen/config/kaihen.ini`（例如白名單加一個遊戲） | HEN 啟動和 HEN reload 時讀取 | 不用：在 Plugins 頁重新載入 HEN |
+| `kaihen/plugins/dockperf/exceptions.txt` | 每次啟動遊戲時讀取 | 不用 |
+| `kaihen/config/kaihen.ini` | HEN 啟動和 HEN reload 時讀取 | 不用：在 Plugins 頁重新載入 HEN |
 | 遊戲內模組 `kaihen/plugins/dockperf/core.nso` | 每次啟動遊戲時從 SD 卡讀取 | 不用，重開遊戲即可 |
 | `kaihen/contents/` 的 mod、`exefs_patches/` | 每次啟動遊戲時讀取 | 不用 |
 | `dockperf.ini` | 後端每次取樣重新讀取 | 不用。但手動改檔要先關遊戲，所以實際上是下次開遊戲生效 |
@@ -29,7 +30,7 @@ kaiHEN 目前不穩定。凡是要重新載入 kaiHEN 的變更，都得重開�
 1. **用重啟代替重開機。** 後端可以換檔後在 Plugins 頁重啟，所以測試發現的問題直接改程式，不靠設定繞過。
 2. **能放進模組的邏輯就放進模組。** 換模組只要重開遊戲。模組的行為仍由後端在 `ModuleRegister` 回覆中下達。
 3. **正式版不留測試開關。** 0.5.0 以前的 `dockperf.ini` 有 `[test]` 區段可切換各種備案，第一次實機測試一個都沒用到。
-4. **第一次重開機就把環境設好。** 放上後端、在 `kaihen.ini` 的白名單列好要測的遊戲，之後的測試不再改 `kaihen.ini`。
+4. **換遊戲不用重開機。** 哪些遊戲載入模組，寫在 kaiHEN 每次啟動遊戲都會讀的檔案裡，不放在 `kaihen.ini`。
 5. **後端絕對不能當掉**，當掉就要重開機。上實機前，主機端測試涵蓋所有設定和錯誤路徑。服務呼叫失敗只記 log、不中止，也沒有會讓後端結束的設定（`enabled = 0` 關閉功能，但後端繼續執行）。只有 kaiHEN 要求時（停止、重啟或 HEN reload）才結束：後端接受這個要求（`pluginServiceAcceptExit`），先還原時脈、把模組的指令改回回報真實模式，再從 `main` 返回。不接受的話 kaiHEN 會直接結束它，時脈和 docked 回報都會留著。
 6. **一次測試，一份完整的 log。** 每個驗證項目都寫進 log，測完讀一次 log 就能判斷所有項目。
 7. **每次實機測試前先寫好清單**：要改的設定、操作步驟和預期的 log，盡量在同一次開機內跑完。
@@ -81,8 +82,8 @@ kaiHEN 目前不穩定。凡是要重新載入 kaiHEN 的變更，都得重開�
 | 元件 | 形式 | 職責 |
 |---|---|---|
 | `dockperf` | kaiHEN plugin NSO，用 `pluginRuntimeInitializeWithService` 發布 IPC。 | 讀供電、前景、溫度、時脈。依各遊戲設定決定時脈和回報的模式。擁有設定檔和 log。服務前端和模組。 |
-| `dockperf-hook` | 遊戲內模組（subsdk），是 plugin 資料夾裡的 `core.nso`。後端執行中，LayeredFS 會把它加進 `kaihen.ini` 白名單裡的 Switch 2 遊戲，排在 kaiHEN 的 attach 模組之後。寫法比照 attach：無啟動檔、`DT_INIT` 進入、不公開符號。 | 在遊戲 `main` 之前改寫匯入表，讓 `nn::oe` 的模式查詢回傳後端指定的值，並在模式改變時插入系統通知。 |
-| `dockperf-ui` | NRO，從 hbmenu 啟動。 | 顯示狀態、編輯預設和各遊戲例外、顯示模組是否會加進遊戲、編輯白名單、看 log。後端沒在跑時直接改設定檔。 |
+| `dockperf-hook` | 遊戲內模組（subsdk），是 plugin 資料夾裡的 `core.nso`。後端執行中，LayeredFS 會把它加進遊戲，排在 kaiHEN 的 attach 模組之後；`exceptions.txt` 列出的遊戲除外。寫法比照 attach：無啟動檔、`DT_INIT` 進入、不公開符號。 | 在遊戲 `main` 之前改寫匯入表，讓 `nn::oe` 的模式查詢回傳後端指定的值，並在模式改變時插入系統通知。 |
+| `dockperf-ui` | NRO，從 hbmenu 啟動。 | 顯示狀態、編輯預設和各遊戲例外、顯示和編輯哪些遊戲載入模組、看 log。後端沒在跑時直接改設定檔。 |
 | `common/dockperf/protocol.h` | 共用標頭 | IPC 指令、資料結構、信箱格式和版本號，三個元件共用。 |
 
 SD 卡上的檔案：
@@ -91,6 +92,7 @@ SD 卡上的檔案：
 |---|---|
 | 後端 | `sdmc:/kaihen/plugins/dockperf/dockperf.nso`，附 `toolbox.json` |
 | 模組 | `sdmc:/kaihen/plugins/dockperf/core.nso` |
+| 不載入模組的遊戲 | `sdmc:/kaihen/plugins/dockperf/exceptions.txt` |
 | 前端 | `sdmc:/switch/dockperf-ui.nro` |
 | 設定檔 | `sdmc:/kaihen/config/dockperf.ini` |
 | 玩過的遊戲 | `sdmc:/kaihen/config/dockperf-seen.ini` |
@@ -212,27 +214,23 @@ typedef struct {
 
 ### 安裝
 
-SD 卡上只放一份，所有遊戲共用：plugin 自己資料夾裡的 `core.nso`。後端開一個 HEN session，把這個資料夾交給 kaiHEN（`henAddGameModules`，kaiHEN 1.0.0 新增）。session 開著的期間，凡是會載入 kaiHEN attach 模組的遊戲，LayeredFS 都會在它後面的 subsdk slot 加入 `core.nso`。所以遊戲由 `kaihen.ini` 的**白名單**決定：`[modules] attach = 0`，每個遊戲各加一個 `[game.<程式 ID>]` 區段設 `attach = 1`。
+SD 卡上只放一份，所有遊戲共用：plugin 自己資料夾裡的 `core.nso`。後端開一個 HEN session，把這個資料夾交給 kaiHEN（`henAddGameModules`，kaiHEN 1.0.0 新增）。session 開著的期間，凡是會載入 kaiHEN attach 模組的遊戲，LayeredFS 都會在它後面的 subsdk slot 加入 `core.nso`。除非 `kaihen.ini` 關閉 `attach`，否則就是兩代主機的所有 64 位元遊戲。
 
-```ini
-[modules]
-attach = 0                  ; 沒列出的遊戲都不載入模組
+同一個資料夾的 `exceptions.txt` 列出不載入的遊戲，每行一個 `X<程式 ID>`，kaiHEN 每次啟動遊戲時讀取。
 
-[game.<程式 ID，16 位十六進位>]
-attach = 1                  ; DockPerf 要處理的遊戲
-```
+**啟動 Kaihen 的遊戲一定要列在裡面**（CivSwitchFS 用的《Civilization VII》）。2026-12-03，DockPerf 0.2 的模組（當時取代 kaiHEN 的模組）讓 Civilization 在 CivSwitchFS 啟動 Kaihen 時崩潰。2026-12-31 實測，`attach` 用預設值、遊戲裡有 kaiHEN 1.0.0 自己的 attach 模組、DockPerf 模組由這一行擋下，Kaihen 正常啟動。所以後端把資料夾交給 kaiHEN 之前，會先檢查這一行，沒有就補上；補不上就不交出資料夾，下次取樣再試。
 
-**不可列入白名單：啟動 Kaihen 的遊戲**（CivSwitchFS 用的《Civilization VII》）。2026-12-03 實測，全域 `attach = 1` 加上 DockPerf 模組時，CivSwitchFS 啟動 Kaihen 會讓 Civilization 崩潰；換回 kaiHEN 的模組並改回 `attach = 0` 就正常。全域打開也會讓每個遊戲（1.0.0 起包括 Switch 1 遊戲）都多載入一個模組，風險擴及所有遊戲，所以一律用白名單。**kaiHEN 94ad64a5 把 `[modules] attach` 的預設改成開啟**（`hen/source/config.hpp` 的 `modules_attach = true`），所以一定要寫明這一行：前端的模組頁在它開啟或未設定時以紅字顯示，按 A 寫入 `attach = 0`。
+0.4.0 以前用 `kaihen.ini` 當白名單（`[modules] attach = 0`，每個遊戲各設 `attach = 1`），因為當時模組佔用 kaiHEN 模組的位置，沒有別的方法排除遊戲。這樣的檔案仍然有效，模組只會載入它列出的遊戲。DockPerf 只顯示它的內容，不會修改。
 
 | 項目 | 說明 |
 |---|---|
 | kaiHEN 的 attach 模組 | 留在原位，照常替金手指等 plugin 工作。DockPerf 模組另外開自己的 `ldr:ro` session，因為取得 HEN session 和 `kaihenWriteCode` 都需要它。 |
 | CPU 負載和 FPS | 不由 DockPerf 提供。0.5.0 以前的模組為舊版 Status Monitor 保留 kaiHEN 94ad64a5 attach 的取樣和計數；kaiHEN 1.0.0 起，plugin 自己就能讀閒置時間，FPS 由 plugin 自己的遊戲模組（Lite Salt）提供。 |
-| 安裝 | 複製 plugin 資料夾即可。後端在第一次取樣時登記，失敗就每次取樣重試（剛重啟時 HEN 可能還留著上一次的登記）。前端把選定的遊戲加入白名單（全域 `attach` 保持 0）。HEN 在啟動或重新載入時讀 `kaihen.ini`，最多保留 64 個遊戲區段。 |
+| 安裝 | 複製 plugin 資料夾即可。後端在第一次取樣時登記，失敗就每次取樣重試（剛重啟時 HEN 可能還留著上一次的登記）。 |
 | 移除 | 停止 plugin 就好：session 關閉後，之後啟動的遊戲不再載入模組。 |
 | 更新 kaiHEN 之後 | 不用做任何事，`bin/attach/subsdk` 是 kaiHEN 自己的。 |
 | 從 0.4.0 以前更新 | 舊版用自己的模組取代 `bin/attach/subsdk`，kaiHEN 的留作 `subsdk.kaihen`。前端靠檔案裡未壓縮的 plugin 名稱 `dockperf` 認出它，「還原」會把 kaiHEN 的放回去。**若留著不管，它會和 `core.nso` 一起載入並互相 hook 對方的匯入**，遊戲可能在拔電後仍讀到底座模式。所以後端拒絕它的註冊（協定 1），它就只做 attach。 |
-| 白名單的粒度 | 以程式 ID 為單位。KaiVesper 的遊戲用宿主的程式 ID，列入一個宿主等於它跑的所有遊戲都載入模組；其中不想處理的遊戲設 `[build.<build ID>] mode = system`，模組照樣載入但不裝 hook。不在白名單的遊戲不載入模組，依賴 attach 的 plugin 在那些遊戲裡也無法使用。 |
+| 清單的粒度 | 以程式 ID 為單位。KaiVesper 的遊戲用宿主的程式 ID，所以一行代表這個宿主跑的所有遊戲。模式是 `system` 的遊戲會載入模組，但不裝 hook。 |
 
 一個遊戲共有十個 subsdk slot，由遊戲自己、mod、kaiHEN 和各 plugin 的模組共用。《Stellar Blade》自己用三個。
 
@@ -308,8 +306,8 @@ libnx 的文字主控台（`consoleInit`）加按鍵選單，相依最少，ounc
 | Status | 後端版本、供電、前景、時脈讀值、溫度、鎖定狀態、模組。 |
 | Default settings | `[default]` 的模式、時脈和 `notify`。大部分使用者只需要改這一頁。 |
 | Games | 玩過的遊戲（`dockperf-seen.ini`），最新的在前，名稱依「辨識遊戲」一節查。 |
-| 遊戲頁 | 每個欄位選「default」或自訂：模式（system / docked / handheld）、CPU/GPU/記憶體時脈、`notify`；以及是否在白名單。時脈只提供實機讀過的值（CPU 1523.2、1702.4 MHz，GPU 1007.25 MHz，記憶體 3200 MHz）或 `system`，讓鎖定時的讀回檢查能讀到寫入的值。 |
-| Module and whitelist | `core.nso` 是否存在、kaiHEN 是否會加進遊戲；`bin/attach/subsdk` 是不是 kaiHEN 的，以及還原被舊版 DockPerf 取代的檔案；白名單逐遊戲切換，來源是已列入的、玩過的、已安裝的遊戲和 KaiVesper 宿主。不提供全域開關，全域 attach 打開時只顯示警告。 |
+| 遊戲頁 | 每個欄位選「default」或自訂：模式（system / docked / handheld）、CPU/GPU/記憶體時脈、`notify`；以及模組是否會載入。時脈只提供實機讀過的值（CPU 1523.2、1702.4 MHz，GPU 1007.25 MHz，記憶體 3200 MHz）或 `system`，讓鎖定時的讀回檢查能讀到寫入的值。 |
+| Module | `core.nso` 是否存在、kaiHEN 是否會加進遊戲；`bin/attach/subsdk` 是不是 kaiHEN 的，以及還原被舊版 DockPerf 取代的檔案；`kaihen.ini` 的 `attach`（唯讀）；玩過的、兩個檔案列出的、已安裝的遊戲和 KaiVesper 宿主，各自是否載入模組和原因，可切換並寫入 `exceptions.txt`。啟動 Kaihen 的遊戲不能切換。 |
 | Plugins | kaiHEN 的 plugin 資料夾，依啟動順序列出，附各自的狀態（`henGetPluginProcess`）和 `plugin-status.txt` 的說明；啟動、停止、重啟、強制停止（`henRunPluginAction`，再用 `henGetPluginActionStatus` 追蹤結果）；切換 `flags/manual.flag`；重新載入 HEN（`henReloadFromApplication`）。對 DockPerf 自己操作時，前端會先關掉和後端的 session，完成後再重開。HEN 重新載入後，app 的所有 session 都失效，所以只提示從 HOME 關閉軟體。 |
 | Log | log 的最後幾行。 |
 
@@ -346,7 +344,7 @@ libnx 的文字主控台（`consoleInit`）加按鍵選單，相依最少，ounc
 | 遊戲用 `PopNotificationMessage` 阻塞等待，或等通知事件而不是輪詢。 | 執行中切換不會立刻生效。 | 這類遊戲設 `notify = 0`，只在啟動時生效。 |
 | 遊戲只在啟動時讀一次模式。 | 拔電後仍是底座畫質，但時脈已降。 | 這類遊戲建議插電遊玩，或拔電時接受較低幀率。 |
 | `GetCurrentGraphicsScale` 是 Switch 2 新 API，語意不明。 | 某些遊戲可能靠它決定解析度。 | 不 hook。若某遊戲覆寫後畫質沒變，再反組譯它的用法。 |
-| 模組出錯會讓遊戲當機。 | 只影響白名單裡的遊戲。啟動 Kaihen 的遊戲若載入模組會崩潰（已發生在 CivSwitchFS 的 Civilization）。 | 用白名單、全域 `attach = 0`，不列入啟動 Kaihen 的遊戲。模組只改 jump slot，hook 不做 IPC；後端或 HEN 不在、或設定為 `system` 時不裝 hook。單一遊戲移出白名單即可；全部回復只要停止 plugin。 |
+| 模組出錯會讓遊戲當機。 | 啟動 Kaihen 的遊戲曾因此崩潰（CivSwitchFS 的 Civilization）。 | `exceptions.txt` 一定會排除那個遊戲。模組只改 jump slot，hook 不做 IPC；後端或 HEN 不在、或設定為 `system` 時不裝 hook。單一遊戲在 Module 頁排除即可；全部回復只要停止 plugin。 |
 | 所有遊戲預設 `docked`。 | 有些遊戲在底座模式下異常。 | 首次安裝的預設是 `system`；打開後用逐遊戲例外排除有問題的遊戲。 |
 | KaiVesper 的宿主缺少 `ldr:ro` 權限。 | 模組連不到後端，畫質覆寫無效，時脈仍會調整。 | 用實際宿主驗證；換一個權限完整的宿主（KaiVesper 的 Hosts 頁會標示）。 |
 | 前端和後端協定版本不同。 | 設定錯亂。 | `GetVersion` 和信箱都有版本號，不符時前端只讀不寫。 |
