@@ -54,7 +54,7 @@ jobs:
           open DockPerf from hbmenu and set your games to docked on the **Games** page. See \`INSTALL.txt\` and the README.
 
           Needs kaiHEN 1.0.0 or later. Updating from 0.4.0 or earlier: choose Restore once on the
-          **Module** page (README, "Updating"). Built against that kaiHEN (third_party/kaihen, whose
+          **Module** page (README, "Migrating to 0.5.0"). Built against that kaiHEN (third_party/kaihen, whose
           libkaihen is installed in the devkit image) with ounce-devkit \`${DEVKIT_COMMIT:0:7}\`.
 
           **Read the disclaimer in the README before installing.** Use at your own risk.

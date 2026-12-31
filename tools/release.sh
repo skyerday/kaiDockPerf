@@ -43,7 +43,8 @@ Needs kaiHEN 1.0.0 or later. kaihen.ini needs nothing for DockPerf. If a game ot
 Civilization VII starts your Kaihen, first exclude it on the Module page.
 
 Updating from DockPerf 0.4.0 or earlier: choose Restore on the Module page once, to put kaiHEN's own
-attach module back, and only then take the whitelist out of kaihen.ini. See README.md, "Updating".
+attach module back, and only then take the whitelist out of kaihen.ini. See README.md,
+"Migrating to 0.5.0".
 
 Read the disclaimer in README.md first.
 EOF

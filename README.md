@@ -109,41 +109,69 @@ Needs the kaiHEN setup in [Requirements](#requirements).
 2. Reboot and run Kaihen, for the backend to start.
 3. Set DockPerf up with the frontend, as the next section says.
 
-### Updating from DockPerf 0.4.0
+## Migrating to 0.5.0
 
-Your settings and the list of games seen are kept.
+For anyone who has an older DockPerf on the SD card. Your settings (`dockperf.ini`) and the list of games
+seen are kept.
+
+### What is different
+
+| | 0.4.0 and earlier | 0.5.0 |
+|---|---|---|
+| In-game module | In the place of kaiHEN's own `kaihen/bin/attach/subsdk` | `core.nso` in the plugin's folder, beside kaiHEN's |
+| Which games load it | Those `kaihen.ini` lists, with `[modules] attach = 0` | All but those in `exceptions.txt` |
+| After a kaiHEN update | Install the module again | Nothing |
+| `kaihen.ini` | Edited by the frontend | Only shown |
+
+**You do not need to** make `exceptions.txt` (the backend writes it, with the line for Civilization VII), or
+to change or delete `kaihen.ini`: its whitelist goes on working, for the games it lists.
+
+### From 0.4.0
 
 1. **Back up** `sdmc:/kaihen/` (its `contents/` folder can be left out) and `sdmc:/switch/`.
 2. Copy the contents of the release zip's `sd/` folder to the root of the SD card.
 3. Reboot fully and start Kaihen.
-4. Open DockPerf and, on the **Module** page, choose **Restore** once. 0.4.0 put its module in the
-   place of kaiHEN's `bin/attach/subsdk`; DockPerf no longer does. The page then says
-   `bin/attach/subsdk in place`. Until then games still run right: the backend ignores the old module.
-5. If you like, take DockPerf's settings out of `sdmc:/kaihen/config/kaihen.ini` (`[modules] attach = 0`
-   and the `[game.<program ID>]` sections), or the file if it has nothing else: every game then loads the
-   module, and the whitelist is not needed. **Only after step 4**: the old module must not load in the
-   game that starts Kaihen. Reload HEN on the Plugins page, or reboot. Left as it is, the file goes on
-   limiting the module to the games it lists. The Module page says which of the two steps is next.
+4. Open DockPerf and, on the **Module** page, choose **Restore** once. It puts kaiHEN's own
+   `bin/attach/subsdk` back, and the page then says `bin/attach/subsdk in place`. Until then games still
+   run right: the backend ignores the old module. If Restore finds no `subsdk.kaihen`, copy
+   `kaihen/bin/attach/subsdk` from kaiHEN's release.
+5. If a game other than Civilization VII starts your Kaihen, exclude it on the Module page.
 
-If Restore finds no `subsdk.kaihen`, copy `kaihen/bin/attach/subsdk` from kaiHEN's release.
+### Letting every game load the module (optional)
 
-The `[test]` section and `diag` in `dockperf.ini` are gone; what a file still has of them is ignored.
-The module no longer counts the frame rate and core load for versions of Status Monitor from before
-kaiHEN 1.0.0.
+With `[modules] attach = 0` still in `sdmc:/kaihen/config/kaihen.ini`, a game it does not list shows
+`off in kaihen.ini` on the Module page. To need no list any more:
 
-### Updating from DockPerf 0.2.1
+1. **Finish the steps above first**, Restore and step 5 above all. The old module must not load in the game
+   that starts Kaihen: it can keep Kaihen from starting. The Module page says when `attach = 0` can go.
+2. Take `attach = 0` out of `[modules]`. The `[game.<program ID>]` sections with `attach = 1` then change
+   nothing, and can go too. A file with nothing else in it can be deleted.
+3. Reload HEN on the Plugins page, or reboot and start Kaihen.
 
-0.2.1 was made for kaiHEN 20261201.1. This version needs kaiHEN 1.0.0, so update both. Before step 2
-above:
+### From 0.2.1
+
+0.2.1 was made for kaiHEN 20261201.1. This version needs kaiHEN 1.0.0, so update both. Follow
+[From 0.4.0](#from-040), and before its step 3 also:
 
 - **Set `[modules] attach = 0` in `sdmc:/kaihen/config/kaihen.ini`, before the first boot of the new
-  kaiHEN.** kaiHEN's default was off and is now on: without that line every game, the one that starts
-  Kaihen too, loads the old module. You can take it out again at step 5.
+  kaiHEN.** kaiHEN's default was off and is now on: without that line an old module still in place would
+  load in every game, the one that starts Kaihen too. It can go again as the section above says.
 - Install kaiHEN 1.0.0 over the old one, as its own instructions say. If you start Kaihen with
   CivSwitchFS, `bootstrap.bin` also goes to `sdmc:/kaihen/bin/bootstrap.bin`. That puts kaiHEN's own
-  attach module back, so step 4 has nothing to do.
+  attach module back, so there is nothing to Restore.
 - Delete the old plugin, `sdmc:/kaihen/plugins/dockperf.nso`. The plugin now has a folder of its own,
   and at boot kaiHEN would move the old file into it, over the new one.
+
+### Removed
+
+- The `[test]` section and `diag` in `dockperf.ini`: what a file still has of them is ignored.
+- The frame rate and core load counters for versions of Status Monitor from before kaiHEN 1.0.0.
+
+### Going back to 0.4.0
+
+**Before the next reboot, put `[modules] attach = 0` and your games' `[game.<program ID>]` sections back in
+`kaihen.ini`**: 0.4.0's module does not follow `exceptions.txt`. Then copy 0.4.0's files over these, delete
+`core.nso`, reboot, start Kaihen, and choose Install on the Module and whitelist page.
 
 ## Set up with the frontend
 
