@@ -1,4 +1,4 @@
-// Host checks for the frontend's file handling: kaihen.ini's whitelist, the restore
+// Host checks for the frontend's file handling: kaihen.ini, the restore
 // of kaiHEN's module, game names from KaiVesper folders, the clock rates offered, and the plugin folders. Run tests/run.sh.
 #include <assert.h>
 #include <stdio.h>
@@ -24,7 +24,10 @@ static void test_kaihen_ini(void)
     assert(kaihen_ini_game_attach(text, sb) == 1 && kaihen_ini_game_attach(text, other) == -1);
     assert(kaihen_ini_attaches(text, sb) && !kaihen_ini_attaches(text, other));
     uint64_t ids[4];
-    assert(kaihen_ini_attached_games(text, ids, 4) == 1 && ids[0] == sb);
+    assert(kaihen_ini_games(text, ids, 4) == 1 && ids[0] == sb);
+    // Each game that sets attach, on or off, once.
+    assert(kaihen_ini_games("[game.0400000000016000]\nattach = 0\n[game.0400ABCD12340000]\nfoo = 1\n"
+                            "[game.0400000000016000]\nattach = 1\n", ids, 4) == 1 && ids[0] == other);
     // Global on: every game without its own setting, of both consoles, and never a system program.
     assert(kaihen_ini_attaches("[modules]\nattach = 1\n", other));
     assert(kaihen_ini_attaches("[modules]\nattach = 1\n", sw1));
@@ -35,53 +38,11 @@ static void test_kaihen_ini(void)
     assert(kaihen_ini_global_attach_setting("[modules]\nattach = 1;x\n") == -1);
     assert(kaihen_ini_global_attach("[modules]\nattach = 1 ;x\n") == 1);
 
-    // Off: the line in the game's section changes, the rest stays.
-    char *off = kaihen_ini_set_game_attach(text, sb, false);
-    assert(!strcmp(off, "; kaiHEN\n[layeredfs]\nenabled = 1\n\n[modules]\nattach = 0 ; off\n\n"
-                        "[game.0400abcd12340000]\nattach = 0\n"));
-    assert(kaihen_ini_game_attach(off, sb) == 0 && kaihen_ini_attached_games(off, ids, 4) == 0);
-    // A new game: appended as its own section.
-    char *added = kaihen_ini_set_game_attach(off, other, true);
-    assert(kaihen_ini_game_attach(added, other) == 1 && kaihen_ini_game_attach(added, sb) == 0);
-    assert(strstr(added, "\n\n[game.0400000000016000]\nattach = 1\n"));
-    // A section with other keys and no attach: the line goes right after its header.
-    char *inserted = kaihen_ini_set_game_attach("[game.0400ABCD12340000]\nfoo = 1\n[x]\nattach = 1\n", sb, true);
-    assert(!strcmp(inserted, "[game.0400ABCD12340000]\nattach = 1\nfoo = 1\n[x]\nattach = 1\n"));
-    // An empty file, and one without a final newline.
-    char *fresh = kaihen_ini_set_game_attach("", sb, true);
-    assert(!strcmp(fresh, "[game.0400ABCD12340000]\nattach = 1\n"));
-    char *unterminated = kaihen_ini_set_game_attach("[modules]\nattach = 0", sb, true);
-    assert(!strcmp(unterminated, "[modules]\nattach = 0\n\n[game.0400ABCD12340000]\nattach = 1\n"));
-    // The same game in two sections: one setting after the first header, none left in either.
-    char *twice = kaihen_ini_set_game_attach("[game.0400ABCD12340000]\nattach = 0\n[game.0400ABCD12340000]\nattach = 0\n",
-                                             sb, true);
-    assert(!strcmp(twice, "[game.0400ABCD12340000]\nattach = 1\n[game.0400ABCD12340000]\n"));
-    assert(kaihen_ini_game_attach(twice, sb) == 1);
-
     // No [modules] attach: HEN's default since 94ad64a5 is on, for every game.
     const char *unset = "[layeredfs]\nenabled = 1\n[game.0400ABCD12340000]\nattach = 1\n";
     assert(kaihen_ini_global_attach_setting(unset) == -1 && kaihen_ini_global_attach(unset) == 1);
     assert(kaihen_ini_attaches(unset, other) && kaihen_ini_attaches(unset, sw1));
     assert(kaihen_ini_global_attach("") == 1);
-    // Global off: added as its own section when there is none, changed in place when there is.
-    char *global_off = kaihen_ini_set_global_attach(unset, false);
-    assert(!strcmp(global_off, "[layeredfs]\nenabled = 1\n[game.0400ABCD12340000]\nattach = 1\n\n[modules]\nattach = 0\n"));
-    assert(kaihen_ini_global_attach_setting(global_off) == 0 && !kaihen_ini_attaches(global_off, other));
-    assert(kaihen_ini_attaches(global_off, sb));
-    char *global_on = kaihen_ini_set_global_attach(text, true);
-    assert(!strcmp(global_on, "; kaiHEN\n[layeredfs]\nenabled = 1\n\n[modules]\nattach = 1\n\n"
-                              "[game.0400abcd12340000]\nattach = true\n"));
-    char *global_fresh = kaihen_ini_set_global_attach("", false);
-    assert(!strcmp(global_fresh, "[modules]\nattach = 0\n"));
-    free(global_off);
-    free(global_on);
-    free(global_fresh);
-    free(off);
-    free(added);
-    free(inserted);
-    free(fresh);
-    free(unterminated);
-    free(twice);
 }
 
 static void write_file(const char *path, const void *data, size_t size)

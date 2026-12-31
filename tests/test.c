@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "../backend/source/config.h"
+#include "../backend/source/exceptions.h"
 #include "../backend/source/hold.h"
 #include "../backend/source/logsink.h"
 #include "../backend/source/policy.h"
@@ -166,6 +167,73 @@ static void test_seen(void)
     fclose(file);
     assert(again.count == SEEN_MAX && again.next_order == list.next_order);
     assert(!memcmp(again.games, list.games, sizeof(list.games)));
+}
+
+static void assert_set(const char *text, uint64_t id, bool exclude, const char *expected)
+{
+    char *out = exceptions_set(text, id, exclude, "Note");
+    assert(out && !strcmp(out, expected) && exceptions_excludes(out, id) == exclude);
+    free(out);
+}
+
+static void test_exceptions(void)
+{
+    const uint64_t game = 0x0400000000016000ull, launcher = DOCKPERF_LAUNCHER_ID;
+    // As kaiHEN reads it: its own test's cases (layeredfs/codefs_mount_test.cpp).
+    assert(exceptions_excludes("X0400000000016000", game));
+    assert(exceptions_excludes("x0400000000016ABC\n", game));
+    assert(exceptions_excludes("0400000000016000\nX0400000000016000 A note\r\n", game));
+    assert(exceptions_excludes("\xEF\xBB\xBFX0400000000016000\r\n", game));
+    assert(exceptions_excludes("a\rX0400000000016000\rb", game));
+    assert(!exceptions_excludes("0400000000016000 only plugins/\n", game));
+    assert(!exceptions_excludes("040000000001600\nXX0400000000016000\n 0400000000016000\n", game));
+    assert(!exceptions_excludes("X040000000001600", game));
+    assert(!exceptions_excludes(" X0400000000016000\nX 0400000000016000\n# X0400000000016000\n", game));
+    assert(!exceptions_excludes("", game));
+
+    uint64_t ids[4];
+    assert(exceptions_list("X0400000000016000\n0100000000100000\nX0400000000016001\nX0100C3601518C000 Civ\n", ids, 4) == 2);
+    assert(ids[0] == game && ids[1] == launcher);
+    assert(exceptions_list("X0400000000016000\nX0100C3601518C000\n", ids, 1) == 1);
+
+    // Added at the end, with the file's own line ends; the rest stays.
+    assert_set("", game, true, "X0400000000016000 Note\n");
+    assert_set("# mine", game, true, "# mine\nX0400000000016000 Note\n");
+    assert_set("# mine\r\n", game, true, "# mine\r\nX0400000000016000 Note\r\n");
+    assert_set("X0400000000016000 kept\n", game, true, "X0400000000016000 kept\n");
+    // Removed: every line of the game, and only those.
+    assert_set("# mine\r\nX0400000000016000\r\n\r\n0400000000016000 a\r\nX0400000000016FFF", game, false,
+               "# mine\r\n\r\n0400000000016000 a\r\n");
+    assert_set("X0100C3601518C000\n", game, false, "X0100C3601518C000\n");
+
+    char path[300], temp[310];
+    snprintf(path, sizeof(path), "%s/exceptions.txt", dir);
+    snprintf(temp, sizeof(temp), "%s.tmp", path);
+    // No file: made. There already: not touched. Without the game's line: added.
+    assert(exceptions_ensure(path, launcher, "Civ"));
+    char *text = exceptions_load(path);
+    assert(!strcmp(text, "X0100C3601518C000 Civ\n"));
+    free(text);
+    assert(exceptions_save(path, "0100C3601518C000 no X\nX0400000000016000\n"));
+    assert(exceptions_ensure(path, launcher, "Civ") && exceptions_ensure(path, launcher, "Civ"));
+    text = exceptions_load(path);
+    assert(!strcmp(text, "0100C3601518C000 no X\nX0400000000016000\nX0100C3601518C000 Civ\n"));
+    free(text);
+    // A save cut off before its rename: the .tmp has the text, and the file comes back.
+    assert(rename(path, temp) == 0);
+    assert(exceptions_ensure(path, launcher, "Civ") && access(path, F_OK) == 0);
+    text = exceptions_load(path);
+    assert(exceptions_excludes(text, game) && exceptions_excludes(text, launcher));
+    free(text);
+    // UTF-16 is refused, and left as it is.
+    FILE *file = fopen(path, "wb");
+    fwrite("\xFF\xFEX\0000\0", 1, 6, file);
+    fclose(file);
+    assert(!exceptions_load(path) && !exceptions_ensure(path, launcher, "Civ"));
+    unlink(path);
+    // No folder to write in.
+    snprintf(path, sizeof(path), "%s/missing/exceptions.txt", dir);
+    assert(!exceptions_ensure(path, launcher, "Civ"));
 }
 
 static void test_policy(void)
@@ -438,10 +506,11 @@ int main(void)
     assert(mkdtemp(dir));
     test_config();
     test_seen();
+    test_exceptions();
     test_policy();
     test_hold();
     test_log();
     rmdir(dir);
-    puts("dockperf host checks passed: config, seen, policy, hold, log.");
+    puts("dockperf host checks passed: config, seen, exceptions, policy, hold, log.");
     return 0;
 }

@@ -17,7 +17,7 @@ LDFLAGS := $(ARCH) -specs=$(LIBOUNCE)/switch.specs -Wl,--gc-sections
 LIBS := -L$(LIBOUNCE)/lib -lnx
 
 OBJS := $(OUT)/main.o $(OUT)/client.o $(OUT)/games.o $(OUT)/kaihen_ini.o $(OUT)/module.o \
-    $(OUT)/rates.o $(OUT)/installed.o $(OUT)/plugins.o $(OUT)/config.o $(OUT)/seen.o
+    $(OUT)/rates.o $(OUT)/installed.o $(OUT)/plugins.o $(OUT)/config.o $(OUT)/seen.o $(OUT)/exceptions.o
 
 all: $(OUT)/$(TARGET).nro
 

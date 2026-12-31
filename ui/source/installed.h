@@ -1,6 +1,5 @@
 // The installed games (ns, as KaiVesper lists hosts) and the KaiVesper host folders: names for the
-// games page, and the programs the whitelist offers before DockPerf has seen them (04 only, the
-// only ones LayeredFS gives the module).
+// games page, and the programs the Module page lists before DockPerf has seen them.
 #pragma once
 
 #include <stdbool.h>

@@ -17,6 +17,7 @@
 #include <kaihen/plugin.h>
 
 #include "config.h"
+#include "exceptions.h"
 #include "hold.h"
 #include "logsink.h"
 #include "policy.h"
@@ -27,6 +28,7 @@
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define MODULE_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/core.nso"
+#define EXCEPTIONS_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/exceptions.txt"
 #define NO_APPLICATION_RESULT 0x20f
 #define HEARTBEAT_MS 60000u
 #define MAX_MODULES 16
@@ -127,12 +129,15 @@ static Result initialize_ro(void)
     return kaihenOpenProcessMemoryService(&shared.services->ro_service);
 }
 
-// Has kaiHEN add the module folder to the games that start from now on, until this session closes. The
-// game list is kaihen.ini's: only a game that loads kaiHEN's attach module gets plugins' modules.
+// Has kaiHEN add the module folder to the games that start from now on, until this session closes:
+// every game that loads kaiHEN's attach module (all of them, unless kaihen.ini says otherwise) but those
+// in exceptions.txt. Not without the line there that keeps the module out of the game that starts Kaihen.
 // Just after a restart HEN may still hold the last run's folder (AlreadyInitialized): the main loop
 // tries again at the next sample.
 static Result initialize_modules(void)
 {
+    if (!exceptions_ensure(EXCEPTIONS_PATH, DOCKPERF_LAUNCHER_ID, DOCKPERF_LAUNCHER_NOTE))
+        return ResultIo;
     Service ro, *hen = &shared.services->modules_session;
     Result rc = smGetService(&ro, "ldr:ro");
     if (R_FAILED(rc))

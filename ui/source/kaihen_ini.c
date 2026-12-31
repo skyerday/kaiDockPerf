@@ -1,7 +1,5 @@
 #include "kaihen_ini.h"
 
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 // A piece of the text: not NUL-terminated.
@@ -159,152 +157,34 @@ int kaihen_ini_game_attach(const char *text, uint64_t program_id)
     return attach;
 }
 
+bool kaihen_is_game(uint64_t program_id)
+{
+    const uint64_t space = program_id >> 56;
+    return (space == 0x01 || space == 0x04) && (program_id & 0x00ffffffffffffffull) >= 0x10000;
+}
+
 bool kaihen_ini_attaches(const char *text, uint64_t program_id)
 {
-    // isApplicationProgramId in kaiHEN's layeredfs/program_id.hpp.
-    const uint64_t space = program_id >> 56;
-    if ((space != 0x01 && space != 0x04) || (program_id & 0x00ffffffffffffffull) < 0x10000)
+    if (!kaihen_is_game(program_id))
         return false;
     const int own = kaihen_ini_game_attach(text, program_id);
     return own >= 0 ? own == 1 : kaihen_ini_global_attach(text) == 1;
 }
 
-unsigned kaihen_ini_attached_games(const char *text, uint64_t *out, unsigned max)
+unsigned kaihen_ini_games(const char *text, uint64_t *out, unsigned max)
 {
-    // Collect each game's final value first: a later line overrides an earlier one, as in HEN.
-    uint64_t ids[KAIHEN_INI_MAX_GAMES];
-    int values[KAIHEN_INI_MAX_GAMES];
     unsigned count = 0;
     const size_t length = strlen(text);
-    int current = -1;
     Line line;
-    for (size_t offset = 0; read_line(text, length, offset, &line); offset = line.next) {
-        if (line.kind == LineSection) {
-            uint64_t id = 0;
-            current = -1;
-            if (section_kind(line.section, &id) != SectionGame)
-                continue;
-            for (unsigned i = 0; i < count; i++) {
-                if (ids[i] == id)
-                    current = (int)i;
-            }
-            if (current < 0 && count < KAIHEN_INI_MAX_GAMES) {
-                ids[count] = id;
-                values[count] = -1;
-                current = (int)count++;
-            }
-        } else if (line.kind == LineKey && current >= 0 && equals(line.key, "attach")) {
-            parse_bool(line.value, &values[current]);
-        }
-    }
-    unsigned found = 0;
-    for (unsigned i = 0; i < count && found < max; i++) {
-        if (values[i] == 1)
-            out[found++] = ids[i];
-    }
-    return found;
-}
-
-// A growing output buffer.
-typedef struct {
-    char *data;
-    size_t size, capacity;
-    bool failed;
-} Buffer;
-
-static void put(Buffer *b, const char *data, size_t size)
-{
-    if (b->failed)
-        return;
-    if (b->size + size + 1 > b->capacity) {
-        size_t capacity = b->capacity ? b->capacity : 256;
-        while (b->size + size + 1 > capacity)
-            capacity *= 2;
-        char *grown = realloc(b->data, capacity);
-        if (!grown) {
-            b->failed = true;
-            return;
-        }
-        b->data = grown;
-        b->capacity = capacity;
-    }
-    memcpy(b->data + b->size, data, size);
-    b->size += size;
-    b->data[b->size] = '\0';
-}
-
-static void put_text(Buffer *b, const char *text)
-{
-    put(b, text, strlen(text));
-}
-
-// The section whose attach a setter changes: the game's ([game.<ID>]) or the global one ([modules]).
-typedef struct {
-    SectionKind kind;
-    uint64_t program_id;
-} Target;
-
-static bool is_target(Span section, const Target *target)
-{
-    uint64_t id = 0;
-    const SectionKind kind = section_kind(section, &id);
-    return kind == target->kind && (kind != SectionGame || id == target->program_id);
-}
-
-// A copy of text with the target section's attach set: the line goes right after the header of the
-// section's first occurrence, the section's other attach lines are dropped, and the section is
-// appended when the file has none. Everything else stays as it was.
-static char *set_attach(const char *text, const Target *target, const char *header, bool attach)
-{
-    const char *const setting = attach ? "attach = 1\n" : "attach = 0\n";
-    const size_t length = strlen(text);
-    Buffer out = { 0 };
-    put(&out, "", 0);
-    bool in_target = false, written = false;
-    Line line;
-    for (size_t offset = 0; read_line(text, length, offset, &line); offset = line.next) {
-        if (line.kind == LineSection) {
-            const bool match = is_target(line.section, target);
-            put(&out, line.whole.data, line.next - offset);
-            if (line.next == length && text[length - 1] != '\n')
-                put_text(&out, "\n");
-            if (match && !written) {
-                put_text(&out, setting);
-                written = true;
-            }
-            in_target = match;
+    for (size_t offset = 0; count < max && read_line(text, length, offset, &line); offset = line.next) {
+        uint64_t id = 0;
+        if (line.kind != LineSection || section_kind(line.section, &id) != SectionGame)
             continue;
-        }
-        // The section's own attach lines give way to the one written after its header.
-        if (in_target && line.kind == LineKey && equals(line.key, "attach"))
-            continue;
-        put(&out, line.whole.data, line.next - offset);
+        bool listed = kaihen_ini_game_attach(text, id) < 0;
+        for (unsigned i = 0; i < count && !listed; i++)
+            listed = out[i] == id;
+        if (!listed)
+            out[count++] = id;
     }
-    if (!written) {
-        if (out.size && out.data[out.size - 1] != '\n')
-            put_text(&out, "\n");
-        if (out.size)
-            put_text(&out, "\n");
-        put_text(&out, header);
-        put_text(&out, setting);
-    }
-    if (out.failed) {
-        free(out.data);
-        return NULL;
-    }
-    return out.data;
-}
-
-char *kaihen_ini_set_game_attach(const char *text, uint64_t program_id, bool attach)
-{
-    const Target target = { SectionGame, program_id };
-    char header[40];
-    snprintf(header, sizeof(header), "[game.%016llX]\n", (unsigned long long)program_id);
-    return set_attach(text, &target, header, attach);
-}
-
-char *kaihen_ini_set_global_attach(const char *text, bool attach)
-{
-    const Target target = { SectionModules, 0 };
-    return set_attach(text, &target, "[modules]\n", attach);
+    return count;
 }

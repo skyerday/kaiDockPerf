@@ -6,7 +6,7 @@ src="$here/../backend/source"
 out=${TMPDIR:-/tmp}/dockperf-host-test
 cc -std=gnu11 -Wall -Wextra -Wformat=2 -Werror -fsanitize=address,undefined -g \
   -I"$here/../common" "$here/test.c" "$src/config.c" "$src/hold.c" "$src/policy.c" \
-  "$src/logsink.c" "$src/seen.c" -o "$out"
+  "$src/logsink.c" "$src/seen.c" "$src/exceptions.c" -o "$out"
 "$out"
 ui="$here/../ui/source"
 cc -std=gnu11 -Wall -Wextra -Wformat=2 -Werror -fsanitize=address,undefined -g \

@@ -13,6 +13,10 @@
 // The plugin's folder, as kaiHEN names it: games get its core.nso, the in-game module, while the
 // backend runs (henAddGameModules).
 #define DOCKPERF_MODULE_FOLDER "/kaihen/plugins/" DOCKPERF_PLUGIN_NAME
+// The game that starts Kaihen (Civilization VII, for CivSwitchFS): DockPerf's module crashed it there
+// once, so exceptions.txt always keeps the module out of it.
+#define DOCKPERF_LAUNCHER_ID UINT64_C(0x0100C3601518C000)
+#define DOCKPERF_LAUNCHER_NOTE "Civilization VII (starts Kaihen)"
 #define DOCKPERF_MAILBOX_MAGIC 0x46504b44u // "DKPF"
 #define DOCKPERF_BUILD_ID_SIZE 16
 
@@ -101,7 +105,8 @@ typedef struct {
     uint8_t report_op, report_perf;
     uint8_t mode;     // the profile's DockPerfMode
     uint8_t source;   // DockPerfKeyKind the profile came from
-    uint32_t modules_rc; // adding DOCKPERF_MODULE_FOLDER to games: 0 when kaiHEN took it
+    uint32_t modules_rc; // adding DOCKPERF_MODULE_FOLDER to games: 0 when kaiHEN took it,
+                         // LibnxError_IoError when exceptions.txt cannot be read or written
     uint32_t reserved;
 } DockPerfStatus;
 

@@ -1,7 +1,7 @@
 // dockperf-ui: DockPerf's frontend, a text console NRO started from hbmenu. Screens: status, the
-// games DockPerf has seen and their exceptions, [default], the in-game module and kaihen.ini's
-// whitelist, kaiHEN's plugins, and the log. NRO and game never run together, so a change applies
-// at the game's next launch; a kaihen.ini change at the next HEN reload, or reboot and Kaihen run.
+// games DockPerf has seen and their exceptions, [default], the in-game module and the
+// games it loads in, kaiHEN's plugins, and the log. NRO and game never run together, so a change
+// applies at the game's next launch.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 #include <switch.h>
 #include <kaihen.h>
 
+#include "../../backend/source/exceptions.h"
 #include "client.h"
 #include "games.h"
 #include "installed.h"
@@ -21,6 +22,7 @@
 // UI_VERSION: the release's version, from ui/Makefile.
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define KAIHEN_INI_PATH "sdmc:/kaihen/config/kaihen.ini"
+#define EXCEPTIONS_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/exceptions.txt"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define VESPER_ROOT "sdmc:/ns2jb-modloader"
 #define PLUGINS_DIR "sdmc:/kaihen/plugins"
@@ -46,8 +48,6 @@ typedef struct {
     DockPerfKey key;
     bool exists;       // the exception is in the file
     int64_t value[FieldCount]; // -1: from [default] (exceptions only)
-    int whitelist;     // kaihen.ini: 1 / 0, -1 when the program cannot have the module
-    int whitelist_saved;
     bool dirty;
     int row;
 } Editor;
@@ -64,6 +64,7 @@ static struct {
     int game_row, game_top;
     Editor editor;
     char *kaihen_ini; // the file's text, "" when missing
+    char *exceptions; // exceptions.txt's text, "" when missing, NULL when unreadable
     ModuleInfo module;
     int module_row, module_top;
     PluginEntry plugins[PLUGINS_MAX];
@@ -114,24 +115,6 @@ static char *read_text(const char *path)
     text[read] = '\0';
     fclose(file);
     return text;
-}
-
-// Writes path.tmp, then replaces path with it (FS's rename does not replace a file).
-static bool write_text(const char *path, const char *text)
-{
-    char temp[256];
-    snprintf(temp, sizeof(temp), "%s.tmp", path);
-    FILE *file = fopen(temp, "wb");
-    if (!file)
-        return false;
-    const size_t size = strlen(text);
-    bool ok = fwrite(text, 1, size, file) == size;
-    ok = fclose(file) == 0 && ok;
-    if (!ok || (unlink(path) != 0 && access(path, F_OK) == 0)) {
-        unlink(temp);
-        return false;
-    }
-    return rename(temp, path) == 0;
 }
 
 static const char *mode_name(int64_t mode)
@@ -211,7 +194,43 @@ static void reload(void)
     name_from_system();
     free(app.kaihen_ini);
     app.kaihen_ini = read_text(KAIHEN_INI_PATH);
+    free(app.exceptions);
+    app.exceptions = exceptions_load(EXCEPTIONS_PATH);
     module_inspect(CORE_PATH, ATTACH_DIR, &app.module);
+}
+
+typedef enum { ModuleLoads, ModuleExcluded, ModuleLauncher, ModuleIniOff, ModuleNever, ModuleUnknown } ModuleState;
+
+// Whether DockPerf's module loads in a program while the backend runs, and if not, why.
+static ModuleState module_state(uint64_t program_id)
+{
+    if (!kaihen_is_game(program_id))
+        return ModuleNever;
+    if ((program_id & ~UINT64_C(0xfff)) == DOCKPERF_LAUNCHER_ID)
+        return ModuleLauncher;
+    if (!kaihen_ini_attaches(app.kaihen_ini, program_id))
+        return ModuleIniOff;
+    if (!app.exceptions)
+        return ModuleUnknown;
+    return exceptions_excludes(app.exceptions, program_id) ? ModuleExcluded : ModuleLoads;
+}
+
+static const char *module_state_text(ModuleState state)
+{
+    switch (state) {
+        case ModuleLoads: return "loads";
+        case ModuleExcluded: return "excluded";
+        case ModuleLauncher: return "starts Kaihen: off";
+        case ModuleIniOff: return "off in kaihen.ini";
+        case ModuleNever: return "not a game";
+        default: return "unknown";
+    }
+}
+
+static const char *modules_rc_text(u32 rc)
+{
+    return rc == MAKERESULT(Module_Libnx, LibnxError_IoError) ? "exceptions.txt cannot be read or written"
+                                                              : "kaiHEN does not add it to games";
 }
 
 //----------------------------------------------------------------------------- drawing
@@ -245,7 +264,7 @@ static void row_marker(bool selected)
 static void draw_menu(void)
 {
     header("ui " UI_VERSION);
-    static const char *const items[MENU_ITEMS] = { "Status", "Games", "Default settings", "Module and whitelist",
+    static const char *const items[MENU_ITEMS] = { "Status", "Games", "Default settings", "Module",
                                                    "Plugins", "Log" };
     for (int i = 0; i < MENU_ITEMS; i++) {
         row_marker(app.menu_row == i);
@@ -259,7 +278,7 @@ static void draw_menu(void)
         printf("\n\x1b[31mcore.nso, the in-game module, is missing from kaihen/plugins/dockperf.\x1b[0m\n");
     if (app.module.attach == AttachDockPerf)
         printf("\n\x1b[33mAn older DockPerf's module is in the place of kaiHEN's:\n"
-               "choose Restore in Module and whitelist.\x1b[0m\n");
+               "choose Restore on the Module page.\x1b[0m\n");
     footer("A open");
 }
 
@@ -311,7 +330,7 @@ static void draw_status(void)
            s.flags & DockPerfStatus_Hot ? ", too hot" : "", s.flags & DockPerfStatus_Failed ? ", failed" : "");
     printf("Module      %s\n", s.flags & DockPerfStatus_Module ? "registered" : "not registered");
     if (s.modules_rc)
-        printf("            \x1b[31mkaiHEN does not add it to games (0x%08X)\x1b[0m\n", (unsigned)s.modules_rc);
+        printf("            \x1b[31m%s (0x%08X)\x1b[0m\n", modules_rc_text(s.modules_rc), (unsigned)s.modules_rc);
     printf("\nLog         %s, %llu bytes on SD, %u lines lost\n", log.enabled ? "on" : "off",
            (unsigned long long)log.sd_size, (unsigned)log.lost);
     printf("\n\x1b[37mWhile this app runs, the program above is the one hbmenu runs in.\x1b[0m\n");
@@ -342,7 +361,7 @@ static void draw_games(void)
         row_marker(app.game_row == i);
         printf("%-44.44s %016llX %s%s\x1b[0m\n", label, (unsigned long long)game->program_id,
                exception ? (profile.set_mask & DockPerfField_Mode ? mode_name(profile.mode) : "custom") : "-",
-               kaihen_ini_attaches(app.kaihen_ini, game->program_id) ? "  +module" : "");
+               module_state(game->program_id) == ModuleLoads ? "  +module" : "");
     }
     footer("A edit   B back");
 }
@@ -389,11 +408,7 @@ static void draw_editor(void)
         printf("%-10s < %-24s >\x1b[0m\n", names[f], value);
     }
     if (!e->is_default) {
-        row_marker(e->row == row++);
-        if (e->whitelist < 0)
-            printf("%-10s   n/a: only 04... program IDs load it\x1b[0m\n", "Module");
-        else
-            printf("%-10s < %-24s >\x1b[0m\n", "Module", e->whitelist ? "load (kaihen.ini)" : "do not load");
+        printf("  %-10s   %s\n", "Module", module_state_text(module_state(app.games[e->game].program_id)));
     }
     printf("\n");
     row_marker(e->row == row++);
@@ -405,20 +420,18 @@ static void draw_editor(void)
     printf("\n\x1b[37mMode docked: report docked and hold the clocks while plugged in handheld.\n"
            "Mode system: DockPerf changes nothing. Mode handheld: always report handheld.\n"
            "Clocks offered are the rates read on the console; system leaves a clock alone.\x1b[0m\n");
-    if (!e->is_default && e->whitelist >= 0)
-        printf("\x1b[37mModule: kaihen.ini [game.%016llX]; applies at a HEN reload (Plugins) or reboot.\n"
-               "Under KaiVesper this is the host's ID: every game on the host loads the module.\n"
-               "Never add the game that starts Kaihen.\x1b[0m\n",
-               (unsigned long long)app.games[e->game].program_id);
+    if (!e->is_default)
+        printf("\x1b[37mThe game follows Mode only when the module loads in it: see the Module page.\x1b[0m\n");
     footer(e->dirty ? "Left/Right change   A select   B back (unsaved changes are dropped)"
                     : "Left/Right change   A select   B back");
 }
 
-#define CANDIDATES_MAX (KAIHEN_INI_MAX_GAMES + GAMES_MAX + INSTALLED_MAX)
+#define EXCEPTIONS_MAX 64
+#define LISTED_MAX (GAMES_MAX + INSTALLED_MAX + KAIHEN_INI_MAX_GAMES + EXCEPTIONS_MAX)
 
-static void add_candidate(uint64_t *out, unsigned *count, unsigned max, uint64_t id)
+static void add_listed(uint64_t *out, unsigned *count, unsigned max, uint64_t id)
 {
-    if (id >> 56 != 0x04 || *count >= max)
+    if (!kaihen_is_game(id) || *count >= max)
         return;
     for (unsigned i = 0; i < *count; i++) {
         if (out[i] == id)
@@ -427,15 +440,22 @@ static void add_candidate(uint64_t *out, unsigned *count, unsigned max, uint64_t
     out[(*count)++] = id;
 }
 
-// The program IDs the whitelist rows offer, each once: those kaihen.ini lists, the Switch 2 games
-// seen, then the installed Switch 2 games and KaiVesper hosts not played yet.
-static unsigned whitelist_candidates(uint64_t *out, unsigned max)
+// The games the Module page lists, each once: those seen, newest first, those exceptions.txt and
+// kaihen.ini name, then the installed games and KaiVesper hosts not played yet.
+static unsigned listed_games(uint64_t *out, unsigned max)
 {
-    unsigned count = kaihen_ini_attached_games(app.kaihen_ini, out, max);
+    unsigned count = 0;
     for (unsigned g = 0; g < app.game_count; g++)
-        add_candidate(out, &count, max, app.games[g].program_id);
+        add_listed(out, &count, max, app.games[g].program_id);
+    uint64_t ids[EXCEPTIONS_MAX > KAIHEN_INI_MAX_GAMES ? EXCEPTIONS_MAX : KAIHEN_INI_MAX_GAMES];
+    unsigned named = app.exceptions ? exceptions_list(app.exceptions, ids, EXCEPTIONS_MAX) : 0;
+    for (unsigned i = 0; i < named; i++)
+        add_listed(out, &count, max, ids[i]);
+    named = kaihen_ini_games(app.kaihen_ini, ids, KAIHEN_INI_MAX_GAMES);
+    for (unsigned i = 0; i < named; i++)
+        add_listed(out, &count, max, ids[i]);
     for (unsigned i = 0; i < app.installed_count; i++)
-        add_candidate(out, &count, max, app.installed[i].program_id);
+        add_listed(out, &count, max, app.installed[i].program_id);
     return count;
 }
 
@@ -467,12 +487,17 @@ static void program_label(uint64_t id, char *out, unsigned size)
     snprintf(out, size, "(not played yet)");
 }
 
-#define MODULE_ACTIONS 2   // restore, [modules] attach
-#define WHITELIST_ROWS 20
+#define GAME_ROWS 20
+
+// Restore is a row only while an older DockPerf's module is in the place of kaiHEN's.
+static int module_actions(void)
+{
+    return app.module.attach == AttachDockPerf ? 1 : 0;
+}
 
 static void draw_module(void)
 {
-    header("Module and whitelist");
+    header("Module");
     char id[33];
     hex(app.module.core_build_id, DOCKPERF_BUILD_ID_SIZE, id);
     if (app.module.core)
@@ -483,51 +508,56 @@ static void draw_module(void)
     if (!client_status(&app.client, &status))
         printf("            games get it only while the backend runs\n");
     else if (status.modules_rc)
-        printf("            \x1b[31mkaiHEN does not add it to games (0x%08X)\x1b[0m\n", (unsigned)status.modules_rc);
+        printf("            \x1b[31m%s (0x%08X)\x1b[0m\n", modules_rc_text(status.modules_rc),
+               (unsigned)status.modules_rc);
     else
-        printf("            kaiHEN adds it to the games below\n");
-    printf("kaiHEN's    %s\n\n",
+        printf("            kaiHEN adds it to the games marked x\n");
+    printf("kaiHEN's    %s\n",
            app.module.attach == AttachKaihen ? "bin/attach/subsdk in place"
            : app.module.attach == AttachMissing ? "\x1b[31mbin/attach/subsdk is missing\x1b[0m"
            : app.module.backup ? "\x1b[33mreplaced by an older DockPerf: Restore puts it back\x1b[0m"
                                : "\x1b[33mreplaced by an older DockPerf, none kept: copy kaiHEN's subsdk\x1b[0m");
-    row_marker(app.module_row == 0);
-    printf("[ Restore kaiHEN's module ]\x1b[0m\n\n");
-
-    // kaiHEN adds modules, its own and DockPerf's, to every game when kaihen.ini does not say
-    // otherwise: the whitelist below only holds with [modules] attach = 0.
-    const int setting = kaihen_ini_global_attach_setting(app.kaihen_ini);
+    const int actions = module_actions();
+    if (actions) {
+        row_marker(app.module_row == 0);
+        printf("[ Restore kaiHEN's module ]\x1b[0m\n");
+    }
     const int global = kaihen_ini_global_attach(app.kaihen_ini);
-    row_marker(app.module_row == 1);
-    printf("[ [modules] attach = %d%s ]\x1b[0m%s\n", global, setting < 0 ? " (not set: kaiHEN's default)" : "",
-           global ? "  \x1b[31mevery game loads the modules, the one\n  that starts Kaihen too: A sets 0\x1b[0m"
-                  : "  only the games below");
-    printf("Whitelist (kaihen.ini): games that load the module.\n");
-    static uint64_t ids[CANDIDATES_MAX];
-    const unsigned count = whitelist_candidates(ids, CANDIDATES_MAX);
+    printf("kaihen.ini  [modules] attach = %d%s%s\n\n", global,
+           kaihen_ini_global_attach_setting(app.kaihen_ini) < 0 ? " (kaiHEN's default)" : "",
+           global ? "" : ": only games with attach = 1 of their own load modules");
+    if (!app.exceptions)
+        printf("\x1b[31mexceptions.txt cannot be read: save it as plain text (UTF-8).\x1b[0m\n");
+
+    static uint64_t ids[LISTED_MAX];
+    const unsigned count = listed_games(ids, LISTED_MAX);
+    printf("      %-16s  %-24s %-10s %s\n", "Program ID", "Game", "kaihen.ini", "Module");
     if (!count)
-        printf("  No Switch 2 games found.\n");
+        printf("  No games found.\n");
     // Keep the selected row on screen.
-    const int selected = app.module_row - MODULE_ACTIONS;
+    const int selected = app.module_row - actions;
     if (selected >= 0 && selected < app.module_top)
         app.module_top = selected;
-    if (selected >= app.module_top + WHITELIST_ROWS)
-        app.module_top = selected - WHITELIST_ROWS + 1;
+    if (selected >= app.module_top + GAME_ROWS)
+        app.module_top = selected - GAME_ROWS + 1;
     if (app.module_top > 0)
         printf("  ... %d more above\n", app.module_top);
-    for (unsigned i = (unsigned)app.module_top; i < count && i < (unsigned)app.module_top + WHITELIST_ROWS; i++) {
+    for (unsigned i = (unsigned)app.module_top; i < count && i < (unsigned)app.module_top + GAME_ROWS; i++) {
         const int own = kaihen_ini_game_attach(app.kaihen_ini, ids[i]);
+        const ModuleState state = module_state(ids[i]);
         char label[80];
         program_label(ids[i], label, sizeof(label));
-        row_marker(app.module_row == (int)(MODULE_ACTIONS + i));
-        printf("[%c] %016llX  %.52s\x1b[0m\n", own == 1 ? 'x' : ' ', (unsigned long long)ids[i], label);
+        row_marker(selected == (int)i);
+        printf("%s %016llX  %-24.24s %-10s %s\x1b[0m\n",
+               state == ModuleLauncher ? " - " : state == ModuleLoads ? "[x]" : "[ ]", (unsigned long long)ids[i],
+               label, own < 0 ? "default" : own ? "attach = 1" : "attach = 0", module_state_text(state));
     }
-    if (count > (unsigned)app.module_top + WHITELIST_ROWS)
-        printf("  ... %u more below\n", count - (unsigned)app.module_top - WHITELIST_ROWS);
-    printf("\n\x1b[37mA whitelist change applies at a HEN reload (Plugins page) or a reboot.\n"
-           "Under KaiVesper the ID is the host's: every game on it loads the module.\n"
-           "Never add the game that starts Kaihen.\x1b[0m\n");
-    footer("A select / toggle   B back");
+    if (count > (unsigned)app.module_top + GAME_ROWS)
+        printf("  ... %u more below\n", count - (unsigned)app.module_top - GAME_ROWS);
+    printf("\n\x1b[37mA keeps the module out of a game, or lets it in again (exceptions.txt), from its\n"
+           "next launch. It does nothing in a game whose Mode is system.\n"
+           "Under KaiVesper the ID is the host's: it stands for every game on it.\x1b[0m\n");
+    footer(actions ? "A select / toggle   B back" : "A toggle   B back");
 }
 
 static void load_log(void)
@@ -655,7 +685,7 @@ static void draw_plugins(void)
            "(or into plugins/), then restart it. \"At boot\" is flags/manual.flag: a manual\n"
            "plugin starts only from here. It applies at the next boot or HEN reload.\n"
            "Stopping DockPerf gives the clocks back first.\n"
-           "A HEN reload loads /kaihen/bin again, reads kaihen.ini (the whitelist too) and\n"
+           "A HEN reload loads /kaihen/bin again, reads kaihen.ini and\n"
            "restarts every plugin not manual. Then close this software from HOME.\x1b[0m\n");
     footer("A start/restart   X stop   R end now   Y at boot   B back");
 }
@@ -694,7 +724,6 @@ static void open_editor(int game)
     memset(e, 0, sizeof(*e));
     e->game = game;
     e->is_default = game < 0;
-    e->whitelist = -1;
     DockPerfProfile profile;
     if (e->is_default) {
         e->key = (DockPerfKey){ .kind = DockPerfKey_Default };
@@ -707,16 +736,13 @@ static void open_editor(int game)
         e->exists = client_get_profile(&app.client, &e->key, &profile);
         for (int f = 0; f < FieldCount; f++)
             e->value[f] = e->exists && (profile.set_mask & field_bit[f]) ? profile_field(&profile, f) : -1;
-        if (g->program_id >> 56 == 0x04)
-            e->whitelist = kaihen_ini_game_attach(app.kaihen_ini, g->program_id) == 1;
     }
-    e->whitelist_saved = e->whitelist;
     app.screen = ScreenEditor;
 }
 
 static int editor_rows(const Editor *e)
 {
-    return FieldCount + (e->is_default ? 1 : 2 + (e->exists ? 1 : 0));
+    return FieldCount + 1 + (!e->is_default && e->exists ? 1 : 0);
 }
 
 // Cycles a field through its values: "from [default]" first for an exception, then the modes,
@@ -754,19 +780,6 @@ static void change_field(Editor *e, int field, int step)
     e->dirty = true;
 }
 
-static bool save_whitelist(const Editor *e)
-{
-    const Game *game = &app.games[e->game];
-    char *next = kaihen_ini_set_game_attach(app.kaihen_ini, game->program_id, e->whitelist == 1);
-    if (!next || !write_text(KAIHEN_INI_PATH, next)) {
-        free(next);
-        return false;
-    }
-    free(app.kaihen_ini);
-    app.kaihen_ini = next;
-    return true;
-}
-
 static void save_editor(void)
 {
     Editor *e = &app.editor;
@@ -796,21 +809,12 @@ static void save_editor(void)
         say("Saving failed: 0x%08X", (unsigned)rc);
         return;
     }
-    const bool whitelist_changed = !e->is_default && e->whitelist >= 0 && e->whitelist != e->whitelist_saved;
-    const bool whitelist_ok = !whitelist_changed || save_whitelist(e);
-    if (whitelist_changed && whitelist_ok)
-        e->whitelist_saved = e->whitelist;
     if (e->is_default)
         client_get_profile(&app.client, &e->key, &app.defaults);
     else
         e->exists = profile.set_mask != 0;
-    e->dirty = !whitelist_ok;
-    if (!whitelist_ok)
-        say("Settings saved, but kaihen.ini could not be written.");
-    else if (whitelist_changed)
-        say("Saved. Applies at the game's next launch; kaihen.ini at a HEN reload or reboot.");
-    else
-        say("Saved. Settings apply at the game's next launch.");
+    e->dirty = false;
+    say("Saved. Settings apply at the game's next launch.");
     if (e->row >= editor_rows(e))
         e->row = editor_rows(e) - 1;
 }
@@ -835,8 +839,7 @@ static void editor_input(u64 down)
 {
     Editor *e = &app.editor;
     const int rows = editor_rows(e);
-    const int whitelist_row = e->is_default ? -1 : FieldCount;
-    const int save_row = e->is_default ? FieldCount : FieldCount + 1;
+    const int save_row = FieldCount;
     if (down & HidNpadButton_AnyUp)
         e->row = (e->row + rows - 1) % rows;
     if (down & HidNpadButton_AnyDown)
@@ -844,10 +847,6 @@ static void editor_input(u64 down)
     const int step = down & HidNpadButton_AnyRight ? 1 : down & HidNpadButton_AnyLeft ? -1 : 0;
     if (step && e->row < FieldCount)
         change_field(e, e->row, step);
-    if (step && e->row == whitelist_row && e->whitelist >= 0) {
-        e->whitelist = !e->whitelist;
-        e->dirty = true;
-    }
     if (down & HidNpadButton_A) {
         if (e->row == save_row)
             save_editor();
@@ -855,10 +854,6 @@ static void editor_input(u64 down)
             remove_exception();
         else if (e->row < FieldCount)
             change_field(e, e->row, 1);
-        else if (e->row == whitelist_row && e->whitelist >= 0) {
-            e->whitelist = !e->whitelist;
-            e->dirty = true;
-        }
     }
     if (down & HidNpadButton_B)
         app.screen = e->is_default ? ScreenMenu : ScreenGames;
@@ -866,59 +861,65 @@ static void editor_input(u64 down)
 
 //----------------------------------------------------------------------------- input
 
+static void toggle_game(uint64_t id)
+{
+    const ModuleState state = module_state(id);
+    if (state == ModuleLauncher) {
+        say("This game starts Kaihen: the module stays out of it.");
+        return;
+    }
+    if (state == ModuleIniOff) {
+        say("kaihen.ini keeps modules out of this game. DockPerf does not change that file.");
+        return;
+    }
+    if (state != ModuleLoads && state != ModuleExcluded) {
+        say("exceptions.txt cannot be read.");
+        return;
+    }
+    char label[80];
+    program_label(id, label, sizeof(label));
+    const bool exclude = state == ModuleLoads;
+    char *next = exceptions_set(app.exceptions, id, exclude, label);
+    if (next && exceptions_save(EXCEPTIONS_PATH, next)) {
+        free(app.exceptions);
+        app.exceptions = next;
+        say("%016llX: the module %s from the next launch.", (unsigned long long)id,
+            exclude ? "stays out" : "loads");
+    } else {
+        free(next);
+        say("Could not write exceptions.txt.");
+    }
+}
+
 static void module_input(u64 down)
 {
-    static uint64_t ids[CANDIDATES_MAX];
-    const unsigned count = whitelist_candidates(ids, CANDIDATES_MAX);
-    const int rows = MODULE_ACTIONS + (int)count;
+    static uint64_t ids[LISTED_MAX];
+    const unsigned count = listed_games(ids, LISTED_MAX);
+    const int actions = module_actions();
+    const int rows = actions + (int)count;
+    if (down & HidNpadButton_B)
+        app.screen = ScreenMenu;
+    if (!rows)
+        return;
     if (app.module_row >= rows)
         app.module_row = rows - 1;
     if (down & HidNpadButton_AnyUp)
         app.module_row = (app.module_row + rows - 1) % rows;
     if (down & HidNpadButton_AnyDown)
         app.module_row = (app.module_row + 1) % rows;
-    if ((down & HidNpadButton_A) && app.module_row >= MODULE_ACTIONS) {
-        const uint64_t id = ids[app.module_row - MODULE_ACTIONS];
-        const bool attach = kaihen_ini_game_attach(app.kaihen_ini, id) != 1;
-        char *next = kaihen_ini_set_game_attach(app.kaihen_ini, id, attach);
-        if (next && write_text(KAIHEN_INI_PATH, next)) {
-            free(app.kaihen_ini);
-            app.kaihen_ini = next;
-            say("%s %016llX. Reload HEN (Plugins) or reboot to apply.", attach ? "Added" : "Removed",
-                (unsigned long long)id);
-        } else {
-            free(next);
-            say("Could not write kaihen.ini.");
-        }
+    if (!(down & HidNpadButton_A))
+        return;
+    if (app.module_row >= actions) {
+        toggle_game(ids[app.module_row - actions]);
         return;
     }
-    if ((down & HidNpadButton_A) && app.module_row == 1) {
-        const bool attach = kaihen_ini_global_attach(app.kaihen_ini) != 1;
-        char *next = kaihen_ini_set_global_attach(app.kaihen_ini, attach);
-        if (next && write_text(KAIHEN_INI_PATH, next)) {
-            free(app.kaihen_ini);
-            app.kaihen_ini = next;
-            say("[modules] attach = %d. Reload HEN (Plugins) or reboot to apply.", attach);
-        } else {
-            free(next);
-            say("Could not write kaihen.ini.");
-        }
-        return;
-    }
-    if (down & HidNpadButton_A) {
-        const char *error = "";
-        if (app.module.attach == AttachKaihen)
-            say("kaiHEN's module is in place already.");
-        else if (module_restore(ATTACH_DIR, &error))
-            say("Restored kaiHEN's module. Games started from now on load it.");
-        else
-            say("Failed: %s", error);
-        module_inspect(CORE_PATH, ATTACH_DIR, &app.module);
-    }
-    if (down & HidNpadButton_B)
-        app.screen = ScreenMenu;
+    const char *error = "";
+    if (module_restore(ATTACH_DIR, &error))
+        say("Restored kaiHEN's module. Games started from now on load it.");
+    else
+        say("Failed: %s", error);
+    module_inspect(CORE_PATH, ATTACH_DIR, &app.module);
 }
-
 
 // Waits for the plugin action HEN accepted, up to 30 s: a stop waits up to 5 s for the plugin to
 // close, a start up to 5 s for it to be ready.
@@ -1217,6 +1218,7 @@ int main(void)
     if (!app.hen_reloaded)
         client_close(&app.client);
     free(app.kaihen_ini);
+    free(app.exceptions);
     consoleExit(NULL);
     return 0;
 }
