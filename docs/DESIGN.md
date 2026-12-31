@@ -107,7 +107,9 @@ does not ask `nn::oe` for the mode.
 | `dockperf` | kaiHEN plugin NSO publishing IPC with `pluginRuntimeInitializeWithService`. | Reads power, focus, temperature and clocks. Sets the clocks and the reported mode from each game's settings. Owns the settings file and the log. Serves the frontend and the module. |
 | `dockperf-hook` | A module in the game (subsdk), `core.nso` in the plugin's folder. While the backend runs, LayeredFS adds it to games after kaiHEN's attach module, except those in `exceptions.txt`. Built as attach is: no startup files, entered through `DT_INIT`, no exported symbols. | Before the game's `main`, rewrites import slots so `nn::oe`'s mode queries return what the backend says, and adds the system notifications when the mode changes. |
 | `dockperf-ui` | NRO started from hbmenu. | Shows the state, edits the default and each game's exception, shows and edits which games load the module, shows the log. Edits the settings file itself when the backend is not running. |
-| `common/dockperf/protocol.h` | Shared header | IPC commands, structures, the mailbox layout and version numbers, shared by all three. |
+| `dockperf.ovl` | Ultrahand overlay (libultrahand), loaded by nx-ovlloader over a game. | Shows the mode the game gets and why, the hold and the clocks; switches the game's mode and `enabled`; starts the backend. |
+| `common/dockperf/protocol.h` | Shared header | IPC commands, structures, the mailbox layout and version numbers, shared by all. |
+| `common/dockperf/mode.h` | Shared header | The game's mode and the reason, worked out from `GetStatus`. |
 
 Files on the SD card:
 
@@ -117,6 +119,7 @@ Files on the SD card:
 | Module | `sdmc:/kaihen/plugins/dockperf/core.nso` |
 | Games it stays out of | `sdmc:/kaihen/plugins/dockperf/exceptions.txt` |
 | Frontend | `sdmc:/switch/dockperf-ui.nro` |
+| Overlay | `sdmc:/switch/.overlays/dockperf.ovl` |
 | Settings | `sdmc:/kaihen/config/dockperf.ini` |
 | Games seen | `sdmc:/kaihen/config/dockperf-seen.ini` |
 | Log | `sdmc:/kaihen/logs/dockperf.log` |
@@ -130,7 +133,13 @@ A game is identified by **the build ID of its `main` module**; the program ID on
 | Identifier | From | Used for |
 |---|---|---|
 | Build ID | The backend asks `ldr:dmnt`'s `GetProcessModuleInfo` for the game's modules and takes the first 16 bytes of `main`'s (the module at the lowest address). If that fails, the module reads `main`'s GNU build-id note and sends it in `ModuleRegister`. | Main identifier. Differs for every game and version, works for normal launches and KaiVesper, needs no module. |
-| Program ID | `pm:dmnt` | When no build ID is found. Under KaiVesper it names the host, not the game. |
+| Program ID | HEN, which tells every plugin what runs (`pluginRunningApplication`) | When no build ID is found. Under KaiVesper it names the host, not the game. |
+
+The process ID comes from HEN's launch status (`henGetApplicationLaunchStatus`), else from the module's
+registration. The backend keeps no `pm:dmnt` session: before 0.6.0 it did, and Ultrahand's overlay, which
+needs one, then found neither the game nor HOME and showed black behind its menu. `pm:dmnt` is asked only
+when HEN knows a program but not its process (it started before HEN did), a few times at most, and the
+session is closed at once.
 
 The backend lists each build ID it has seen, with its program ID, launch count and launch order, in
 `dockperf-seen.ini`; the frontend lists the games from it. A build ID on another host is the same
@@ -226,7 +235,7 @@ with explicit alignment.
 | ID | Command | In | Out | Caller |
 |---|---|---|---|---|
 | 0 | `GetVersion` | — | Protocol and backend versions | All |
-| 1 | `GetStatus` | — | Program and build ID in focus, power, real and reported modes, CPU/GPU/memory rates, SoC temperature, hold state, whether the module registered, whether kaiHEN took the module folder | Frontend |
+| 1 | `GetStatus` | — | Program and build ID in focus, power, real and reported modes, CPU/GPU/memory rates, SoC temperature, hold state, whether the module registered and hooks the mode queries, what it tells the game now, whether kaiHEN took the module folder | Frontend, overlay |
 | 2 | `GetProfile` | A key (kind and value, below); kind 0 is `[default]` | Profile (below) | Frontend |
 | 3 | `SetProfile` | Profile | Result | Frontend |
 | 4 | `DeleteProfile` | Key | Result | Frontend |
@@ -395,6 +404,22 @@ The frontend changes settings only through IPC; the backend is the settings file
 Without the backend, the frontend edits `dockperf.ini` itself. If the backend speaks another
 protocol version, the frontend only reads.
 
+## Part 4: the overlay, `dockperf.ovl`
+
+An NRO cannot run beside a game; an overlay can. It reaches the backend as the frontend does, through the
+`ldr:ro` session nx-ovlloader gives it, reads `GetStatus` twice a second, and closes its session on exit, as
+the process is the loader's and goes on.
+
+`report_op` is what the backend wants the game to be told, not what the game is told: the module may not be
+loaded, a game that started as `system` has no hooks, and a write to the mailbox can fail. So the status also
+has `game_op`, the module's reply at registration or the last command written to its mailbox, and passthrough
+when it hooks no mode query. With passthrough the game reads the console's own mode. `mode.h` turns this into the
+mode and, when that is not the profile's, the first reason that applies: disabled, no module, restart needed, no
+mode query in the game, too hot, hold failed, not plugged in, on its way.
+
+These came with backend version 4 in fields that were reserved, so the protocol stays 2 and an older `core.nso`
+still works. The overlay asks for backend 4 or later.
+
 ## Verified on the console
 
 The first console test checked these (S1–S6) in log-only mode, with a module
@@ -417,8 +442,7 @@ See [TESTING.md](TESTING.md) for the test steps.
 ## Later (each needs its own test)
 
 - **Hotkeys in game:** the module hooks `nn::hid::GetNpadState` and tells the backend to switch
-  mode on a button combination. The only way to change settings while a game runs, as an NRO cannot
-  run beside it.
+  mode on a button combination, without opening the overlay.
 - **Frame rate:** the module hooks `nn::vi::GetLatestFrameNumber` or `ListFrameHistory` and
   reports the frame rate for the log, which DockPerf cannot measure today.
 - **Compatibility list:** a PC tool that reads a game's imports and lists the mode functions it

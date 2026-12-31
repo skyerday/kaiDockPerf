@@ -94,6 +94,11 @@ enum {
     DockPerfStatus_Hot = 1u << 5,
     DockPerfStatus_Failed = 1u << 6,
     DockPerfStatus_Module = 1u << 7,
+    // Since backend version 4 (DockPerf 0.6.0), with game_op and game_perf below.
+    DockPerfStatus_RealKnown = 1u << 8,  // APM answered: RealDocked means something
+    DockPerfStatus_Enabled = 1u << 9,    // [global] enabled
+    DockPerfStatus_HooksTried = 1u << 10, // the module looked for the mode queries at launch
+    DockPerfStatus_Hooked = 1u << 11,    // and answers at least one of them
 };
 
 typedef struct {
@@ -107,7 +112,10 @@ typedef struct {
     uint8_t source;   // DockPerfKeyKind the profile came from
     uint32_t modules_rc; // adding DOCKPERF_MODULE_FOLDER to games: 0 when kaiHEN took it,
                          // LibnxError_IoError when exceptions.txt cannot be read or written
-    uint32_t reserved;
+    // What the module tells the game now: report_op and report_perf are what the backend wants, and
+    // reach the game later or not at all. PASSTHROUGH when it answers nothing.
+    uint8_t game_op, game_perf;
+    uint8_t reserved[2];
 } DockPerfStatus;
 
 typedef struct {
@@ -163,6 +171,11 @@ enum {
     DockPerfHook_Count,
 };
 
+// The hooks that answer which mode the console is in.
+#define DOCKPERF_MODE_HOOKS                                                                        \
+    ((1u << DockPerfHook_GetOperationMode) | (1u << DockPerfHook_GetPerformanceMode) |             \
+     (1u << DockPerfHook_ApmGetPerformanceMode))
+
 // The mailbox in the module's data. The backend writes `command` through ro:dmnt; the module writes
 // the telemetry, which the backend reads.
 typedef struct {
@@ -190,12 +203,12 @@ typedef struct {
 
 #ifdef __cplusplus
 static_assert(sizeof(DockPerfProfile) == 44, "profile layout");
-static_assert(sizeof(DockPerfStatus) <= 64, "status layout");
+static_assert(sizeof(DockPerfStatus) == 56, "status layout");
 static_assert(sizeof(DockPerfModuleRegistration) <= 64, "registration layout");
 static_assert(sizeof(DockPerfModuleReport) <= 64, "report layout");
 #else
 _Static_assert(sizeof(DockPerfProfile) == 44, "profile layout");
-_Static_assert(sizeof(DockPerfStatus) <= 64, "status layout");
+_Static_assert(sizeof(DockPerfStatus) == 56, "status layout");
 _Static_assert(sizeof(DockPerfModuleRegistration) <= 64, "registration layout");
 _Static_assert(sizeof(DockPerfModuleReport) <= 64, "report layout");
 _Static_assert(sizeof(DockPerfMailboxCommand) == 8, "mailbox command layout");

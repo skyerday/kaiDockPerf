@@ -40,6 +40,7 @@ prepared to accept these risks, do not install it.
 | Backend plugin | `backend/build/dockperf.nso` | `sdmc:/kaihen/plugins/dockperf/dockperf.nso` (with `toolbox.json`) |
 | In-game module | `hook/build/core.nso` | `sdmc:/kaihen/plugins/dockperf/core.nso` |
 | Frontend | `ui/build/dockperf-ui.nro` | `sdmc:/switch/dockperf-ui.nro` |
+| Ultrahand overlay (optional) | `overlay/dockperf.ovl` | `sdmc:/switch/.overlays/dockperf.ovl` |
 
 While the backend runs, kaiHEN adds the module to games beside its own attach module
 (`henAddGameModules`, new in kaiHEN 1.0.0). DockPerf replaces none of kaiHEN's files, so updating
@@ -66,6 +67,7 @@ kaiDockPerf is not standalone: it adds to a working kaiHEN setup. Before install
   say.
 - **A way to start Kaihen**, such as CivSwitchFS, that you have already run successfully.
 - **hbmenu** once Kaihen runs, to open the frontend.
+- **[Ultrahand](https://github.com/ppkantorski/Ultrahand-Overlay) 2.7.1 or later**, only for the overlay.
 - **A game that has a docked mode** to use it with. Games run through KaiVesper work too (see Install).
 
 If you cannot yet start Kaihen and reach hbmenu, set that up first: this project does not cover it.
@@ -75,7 +77,8 @@ If you cannot yet start Kaihen and reach hbmenu, set that up first: this project
 Needs Docker and the `ounce-devkit` image, built from
 [ouncebrew/ounce-devkit](https://github.com/ouncebrew/ounce-devkit) and tagged
 `ounce-devkit:latest`. The kaiHEN headers come
-from the `third_party/kaihen` submodule, pinned to kaiHEN 1.0.0. The backend links the devkit's
+from the `third_party/kaihen` submodule, pinned to kaiHEN 1.0.0, and the overlay is built with the
+`third_party/libultrahand` submodule, pinned to 2.7.0. The backend links the devkit's
 `libkaihen_plugin`, which must be the same version as those headers, so the parts are built in
 `ounce-devkit:dockperf`: `ounce-devkit:latest` with the submodule's libkaihen installed, which
 `tools/devkit-image.sh` builds.
@@ -88,7 +91,7 @@ image may get newer libraries; if the build fails, that is the first thing to ch
 git clone --recursive https://github.com/skyerday/kaiDockPerf.git   # or: git submodule update --init
 cd kaiDockPerf
 sh tools/devkit-image.sh    # ounce-devkit:latest + the submodule's libkaihen = ounce-devkit:dockperf
-for d in backend hook ui; do
+for d in backend hook ui overlay; do
   docker run --rm --user $(id -u):$(id -g) -v "$PWD":/work -w /work ounce-devkit:dockperf \
     make -C $d DEVKITPRO=/opt/devkitpro
 done
@@ -106,13 +109,71 @@ Needs the kaiHEN setup in [Requirements](#requirements).
 
 1. Copy the contents of the release zip's `sd/` folder to the root of the SD card. That puts
    the `dockperf/` folder (backend and in-game module) in `sdmc:/kaihen/plugins/` and `dockperf-ui.nro` in `sdmc:/switch/`.
+   `sd/switch/.overlays/` is a hidden folder: `cp -R sd/switch/*` skips it, `cp -R sd/. <SD card>/` does not.
 2. Reboot and run Kaihen, for the backend to start.
-3. Set DockPerf up with the frontend, as the next section says.
+3. Set DockPerf up with the frontend: see [First use](#first-use).
+4. To see and switch the mode in a game, [install the Ultrahand overlay](#install-the-ultrahand-overlay) (optional).
+
+## Migrating to 0.6.0
+
+For anyone who has DockPerf 0.5.0. From 0.4.0 or earlier, do [Migrating to 0.5.0](#migrating-to-050) with this
+release's files, then [install the overlay](#install-the-ultrahand-overlay). Your settings (`dockperf.ini`), the
+list of games seen and `exceptions.txt` are kept.
+
+### What is new
+
+| | 0.5.0 | 0.6.0 |
+|---|---|---|
+| In a game | Nothing to see or change | [An Ultrahand overlay](#in-a-game-the-ultrahand-overlay): the mode the game gets, and switches for it (optional) |
+| With Ultrahand | The screen behind its menu is black while DockPerf runs | The game or HOME shows behind it |
+| In-game module (`core.nso`) | | The same: 0.5.0's goes on working |
+
+### From 0.5.0
+
+1. Close the game. Copy the contents of the release zip's `sd/` folder to the root of the SD card, over the old
+   files. To go without the overlay, leave `sd/switch/.overlays/` out.
+2. Restart the backend: open DockPerf from hbmenu and, on the **Plugins** page, press A on `dockperf`. No reboot
+   is needed if you copied the files over FTP. If you took the SD card out, start the console and Kaihen as usual.
+3. The **Status** page now says `Backend version 4`.
+
+### Install the Ultrahand overlay
+
+The overlay is one file, opened from the menu of
+[Ultrahand](https://github.com/ppkantorski/Ultrahand-Overlay), which is a separate project.
+
+1. **Ultrahand 2.7.1 or later**, if you do not have it: download `sdout-ounce.zip`, the Switch 2 package, from its
+   [releases](https://github.com/ppkantorski/Ultrahand-Overlay/releases/latest) and extract it to the root of the SD
+   card. `sdout.zip` is for Switch 1 and does not work.
+2. **DockPerf's overlay**: `sd/switch/.overlays/dockperf.ovl` from this release goes to
+   `sdmc:/switch/.overlays/dockperf.ovl`. Step 1 of the section above has already put it there if the hidden
+   folder was copied too.
+3. **Check the hidden folder.** `.overlays` begins with a dot, so file managers may hide it and `cp -R sd/switch/*`
+   skips it. Use `cp -R sd/. <SD card>/`, or press Cmd+Shift+. in macOS's Finder to see it. Both files must be there:
+
+   ```
+   sdmc:/switch/.overlays/ovlmenu.ovl     Ultrahand's menu
+   sdmc:/switch/.overlays/dockperf.ovl    DockPerf's overlay
+   ```
+4. **Start Ultrahand's loader**, if you have just installed it: restart the console and start Kaihen, as Ultrahand's
+   instructions say. With Ultrahand already running, `dockperf.ovl` needs no restart.
+5. Hold **C** for half a second (or press ZL + ZR + Down) to open Ultrahand, and choose **DockPerf**.
+
+| If | Then |
+|---|---|
+| Holding C does nothing | `ovlmenu.ovl` is missing (step 3), or `nx-ovlloader` does not run: see DockPerf's **Plugins** page. |
+| DockPerf is not in the list | `dockperf.ovl` is missing (step 3). |
+| It says "Update DockPerf's plugin" | The old backend still runs: restart `dockperf` on the **Plugins** page. If it still says so, `dockperf.nso` was not replaced. |
+| It says "DockPerf is not running" | Press A on the first row, "Start DockPerf". |
+
+### Going back to 0.5.0
+
+Copy 0.5.0's `sd/` folder over these files, delete `sdmc:/switch/.overlays/dockperf.ovl` and restart `dockperf` on the
+Plugins page. `dockperf.ini` works with both.
 
 ## Migrating to 0.5.0
 
-For anyone who has an older DockPerf on the SD card. Your settings (`dockperf.ini`) and the list of games
-seen are kept.
+For anyone who has DockPerf 0.4.0 or earlier on the SD card. Your settings (`dockperf.ini`) and the list of games
+seen are kept. From 0.5.0, see [Migrating to 0.6.0](#migrating-to-060) instead.
 
 ### What is different
 
@@ -220,6 +281,22 @@ With the backend running, every change goes through its IPC and the backend writ
 `dockperf.ini`. Without it, the app edits `dockperf.ini` itself. If the backend speaks another
 protocol, the app only reads.
 
+## In a game: the Ultrahand overlay
+
+With [Ultrahand](https://github.com/ppkantorski/Ultrahand-Overlay) installed, open its menu over a game and
+choose **DockPerf** ([how to install it](#install-the-ultrahand-overlay)). For Switch 2 only. It is in Traditional Chinese when Ultrahand's language is `zh-tw`, else in English.
+
+| Shown | Means |
+|---|---|
+| **DOCKED** / **HANDHELD** | What the game reads now when it asks for its mode; without a game, the console's own mode. Some games ask only when they start. |
+| The line below it | Whether DockPerf or the console sets that, or why the game does not get the mode you chose: not plugged in, too hot, restart the game, ... |
+| This game's mode | A changes it: System, Docked, Handheld. Saved as the game's own `mode`; its other settings stay. |
+| DockPerf | A turns `[global] enabled` on or off. Off gives the clocks back and tells games nothing. |
+| Status | The hold, the clocks, the SoC temperature and the in-game module. |
+
+A game that started as `system` has no hooks, so it needs a restart to become docked or handheld. If the
+backend does not run, the first row starts it. Clocks are set in the frontend.
+
 ## Set up by hand
 
 The frontend writes all of this. Edit the files yourself only when you cannot use it, or for what
@@ -288,7 +365,7 @@ launched; the frontend's Games page edits their `[build.*]` sections.
 
 | Change | Needs |
 |---|---|
-| `dockperf.ini` | Nothing for `[global]` and the profiles (read every sample). A profile's `mode` reaches the module at the **next game launch**. |
+| `dockperf.ini` | Nothing for `[global]` and the profiles (read every sample). A profile's `mode` reaches a running game too, unless the game started as `system` (or with `enabled = 0`): then at its **next launch**. |
 | The module (`core.nso`) | Closing and starting the game again. |
 | The backend (`dockperf.nso`) | Restarting it on the frontend's Plugins page (or another tool that runs kaiHEN's `henRunPluginAction`), a HEN reload, or a reboot and a Kaihen run. On a stop or restart the backend gives the clocks back and sets the game to report the real mode before it exits. |
 | `exceptions.txt` | Starting the game again. |
@@ -296,7 +373,7 @@ launched; the frontend's Games page edits their `[build.*]` sections.
 
 ## Uninstall and troubleshooting
 
-To go back: remove the `sdmc:/kaihen/plugins/dockperf/` folder and reboot. To turn it off for now, stop
+To go back: remove the `sdmc:/kaihen/plugins/dockperf/` folder and `sdmc:/switch/.overlays/dockperf.ovl`, and reboot. To turn it off for now, stop
 the plugin on the frontend's **Plugins** page.
 
 If a game does not start or crashes at start with the module in place, set its mode to
@@ -344,6 +421,10 @@ when Kaihen starts, check from a PC that `exceptions.txt` has its line, and that
   kaiHEN staging files it writes, to name the games it runs; its `console_titles.c` showed that
   `nsListApplicationTitle2` names Switch 2 titles. No code is taken from it.
 
+- [libultrahand](https://github.com/ppkantorski/libultrahand) by ppkantorski (GPL-2.0; its `libultra` part also
+  under CC-BY-4.0), built on libtesla by WerWolv: the overlay is made with it, unchanged.
+
 ## License
 
-GPL-2.0, as kaiHEN, whose plugin library the backend links. See [LICENSE](LICENSE).
+GPL-2.0, as kaiHEN, whose plugin library the backend links, and libultrahand, which the overlay links. See
+[LICENSE](LICENSE).

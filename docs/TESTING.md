@@ -29,6 +29,18 @@ Prepare the SD card as in the README's Install, or update it from 0.4.0. When up
 8. **`exceptions.txt`.** Delete it and restart `dockperf`: it is back, with Civilization's line. On the Module
    page, A on a game shows `excluded`, and its next launch registers no module; A again, and it does.
    Civilization cannot be toggled.
+9. **Ultrahand**, with `dockperf` running: its menu shows HOME, and a game, beside it, not black. With a
+   game held (step 4), open and close it: the log has no `exit pid` until the game is closed.
+10. **The overlay**, DockPerf in Ultrahand's menu.
+   - Without a game: HANDHELD, or DOCKED in the dock, "The console's own mode".
+   - A `docked` game, plugged in: DOCKED, "Set by DockPerf", the clocks held. Unplug: HANDHELD and the
+     charger line; plug in: DOCKED again.
+   - A on the game's mode, to Handheld and back to Docked: the top line follows in a second or two, and in
+     `dockperf.ini` only that game's `mode` changes.
+   - A `system` game set to Docked while it runs: HANDHELD, "Restart the game to apply"; DOCKED after that.
+   - DockPerf off: HANDHELD, "DockPerf is turned off", `release_disabled` in the log; on: as before.
+   - Stop `dockperf` on the frontend's Plugins page and open the overlay: it says so, and its first row starts it.
+   - All of it again with the `core.nso` of 0.5.0.
 
 Copy `sdmc:/kaihen/logs/dockperf.log` and `dockperf.ini` off with OunceShell before rebooting: the log is
 emptied at each boot and plugin start.

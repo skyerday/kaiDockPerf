@@ -84,7 +84,9 @@ kaiHEN 目前不穩定。凡是要重新載入 kaiHEN 的變更，都得重開�
 | `dockperf` | kaiHEN plugin NSO，用 `pluginRuntimeInitializeWithService` 發布 IPC。 | 讀供電、前景、溫度、時脈。依各遊戲設定決定時脈和回報的模式。擁有設定檔和 log。服務前端和模組。 |
 | `dockperf-hook` | 遊戲內模組（subsdk），是 plugin 資料夾裡的 `core.nso`。後端執行中，LayeredFS 會把它加進遊戲，排在 kaiHEN 的 attach 模組之後；`exceptions.txt` 列出的遊戲除外。寫法比照 attach：無啟動檔、`DT_INIT` 進入、不公開符號。 | 在遊戲 `main` 之前改寫匯入表，讓 `nn::oe` 的模式查詢回傳後端指定的值，並在模式改變時插入系統通知。 |
 | `dockperf-ui` | NRO，從 hbmenu 啟動。 | 顯示狀態、編輯預設和各遊戲例外、顯示和編輯哪些遊戲載入模組、看 log。後端沒在跑時直接改設定檔。 |
-| `common/dockperf/protocol.h` | 共用標頭 | IPC 指令、資料結構、信箱格式和版本號，三個元件共用。 |
+| `dockperf.ovl` | Ultrahand overlay（libultrahand），由 nx-ovlloader 疊在遊戲上執行。 | 顯示遊戲收到的模式和原因、鎖定狀態和時脈；切換此遊戲的模式和 `enabled`；啟動後端。 |
+| `common/dockperf/protocol.h` | 共用標頭 | IPC 指令、資料結構、信箱格式和版本號，各元件共用。 |
+| `common/dockperf/mode.h` | 共用標頭 | 從 `GetStatus` 算出遊戲收到的模式和原因。 |
 
 SD 卡上的檔案：
 
@@ -94,6 +96,7 @@ SD 卡上的檔案：
 | 模組 | `sdmc:/kaihen/plugins/dockperf/core.nso` |
 | 不載入模組的遊戲 | `sdmc:/kaihen/plugins/dockperf/exceptions.txt` |
 | 前端 | `sdmc:/switch/dockperf-ui.nro` |
+| Overlay | `sdmc:/switch/.overlays/dockperf.ovl` |
 | 設定檔 | `sdmc:/kaihen/config/dockperf.ini` |
 | 玩過的遊戲 | `sdmc:/kaihen/config/dockperf-seen.ini` |
 | Log | `sdmc:/kaihen/logs/dockperf.log` |
@@ -107,7 +110,11 @@ SD 卡上的檔案：
 | 識別 | 來源 | 用途 |
 |---|---|---|
 | build ID | 後端用 `ldr:dmnt` 的 `GetProcessModuleInfo` 查遊戲的模組，取 `main`（位址最低的模組）build ID 的前 16 位元組。查不到時，模組讀 `main` 的 GNU build-id note，在 `ModuleRegister` 送出。 | 主要識別。每個遊戲、每個版本都不同，正常啟動和 KaiVesper 都適用，不需要模組。 |
-| 程式 ID | `pm:dmnt` | 查不到 build ID 時使用。在 KaiVesper 下代表宿主，不代表遊戲。 |
+| 程式 ID | HEN 主動通知每個 plugin 目前執行的程式（`pluginRunningApplication`） | 查不到 build ID 時使用。在 KaiVesper 下代表宿主，不代表遊戲。 |
+
+程序 ID 取自 HEN 的啟動狀態（`henGetApplicationLaunchStatus`），沒有時用模組登記的值。後端不保留 `pm:dmnt`
+session：0.6.0 以前會一直佔著，同樣需要它的 Ultrahand overlay 就找不到遊戲和 HOME，選單後方全黑。只有 HEN
+知道程式、卻不知道程序時（程式比 HEN 更早啟動）才查 `pm:dmnt`，最多幾次，查完立刻關閉。
 
 後端把看過的 build ID 連同程式 ID、啟動次數和啟動順序記在 `dockperf-seen.ini`，前端用它列出遊戲。同一個 build ID 換宿主也視為同一個遊戲。
 
@@ -182,7 +189,7 @@ Plugin 名稱就是檔名 `dockperf`。所有結構都放得進 64 位元組，�
 | ID | 指令 | 輸入 | 輸出 | 呼叫者 |
 |---|---|---|---|---|
 | 0 | `GetVersion` | — | 協定版本、後端版本 | 全部 |
-| 1 | `GetStatus` | — | 前景的程式 ID 和 build ID、供電、實際和回報的模式、CPU/GPU/記憶體讀值、SoC 溫度、鎖定狀態、模組是否註冊、kaiHEN 是否接受模組資料夾 | 前端 |
+| 1 | `GetStatus` | — | 前景的程式 ID 和 build ID、供電、實際和回報的模式、CPU/GPU/記憶體讀值、SoC 溫度、鎖定狀態、模組是否註冊、是否 hook 模式查詢、目前告訴遊戲的值、kaiHEN 是否接受模組資料夾 | 前端、overlay |
 | 2 | `GetProfile` | 識別（種類和值，見下方）；種類 0 代表 `[default]` | 設定結構（下方） | 前端 |
 | 3 | `SetProfile` | 設定結構 | 結果碼 | 前端 |
 | 4 | `DeleteProfile` | 識別 | 結果碼 | 前端 |
@@ -313,6 +320,19 @@ libnx 的文字主控台（`consoleInit`）加按鍵選單，相依最少，ounc
 
 前端只透過 IPC 改設定，後端是設定檔的唯一寫入者。後端沒在跑時，前端直接改 `dockperf.ini`。後端協定版本不同時，前端只讀不寫。
 
+## 元件四　Overlay `dockperf.ovl`
+
+NRO 不能和遊戲同時執行，overlay 可以。它和前端一樣，經 nx-ovlloader 給的 `ldr:ro` session 連到後端，每秒讀兩次
+`GetStatus`。程序屬於載入器，overlay 結束後仍會繼續執行，所以離開時要自己關閉 session。
+
+`report_op` 是後端**要**告訴遊戲的值，不是遊戲收到的值：模組可能沒載入，啟動時是 `system` 的遊戲沒有 hook，寫入信箱也
+可能失敗。所以狀態另有 `game_op`：模組註冊時的回覆，或最後一次成功寫進信箱的命令；沒有 hook 任何模式查詢時是
+passthrough，遊戲讀到的就是主機的實際模式。`mode.h` 由此算出目前模式；和設定不同時，取第一個符合的原因：已關閉、
+模組未載入、需重開遊戲、遊戲不查詢模式、過熱、提升失敗、未接電源、套用中。
+
+這些欄位從後端版本 4 開始提供，用的是原本保留的空間，所以協定仍是 2，較舊的 `core.nso` 照樣能用。Overlay 要求後端
+版本至少為 4。
+
 ## 實機驗證
 
 第一次實機測試用只記錄的模式、以取代 `bin/attach/subsdk` 的模組驗證以下項目（S1～S6），每項的備案都已內建。備案都沒用到，0.5.0 已移除。
@@ -330,7 +350,7 @@ libnx 的文字主控台（`consoleInit`）加按鍵選單，相依最少，ounc
 
 ## 之後可做（需另外驗證）
 
-- **遊戲中熱鍵**：模組 hook `nn::hid::GetNpadState`，偵測組合鍵後通知後端切換模式。這是遊戲執行中改設定的唯一方式，因為 NRO 不能和遊戲同時執行。
+- **遊戲中熱鍵**：模組 hook `nn::hid::GetNpadState`，偵測組合鍵後通知後端切換模式，不必開 overlay。
 - **幀率量測**：模組 hook `nn::vi::GetLatestFrameNumber` 或 `ListFrameHistory` 計算幀率，回報給後端寫進 log，補上目前量不到幀率的缺口。
 - **相容性清單**：PC 端工具掃描遊戲的匯入表，列出它用了哪些模式相關函式，預估模組是否有效。
 - **供電防抖動**：供電狀態穩定約 2 秒才切換，避免接觸不良時反覆切換。

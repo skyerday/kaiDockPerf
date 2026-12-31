@@ -7,6 +7,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <dockperf/mode.h>
+#include "../backend/source/app.h"
 #include "../backend/source/config.h"
 #include "../backend/source/exceptions.h"
 #include "../backend/source/hold.h"
@@ -500,10 +502,108 @@ static void test_log(void)
     unlink(path);
 }
 
+static uint64_t query_answer;
+static int query_calls;
+
+static uint64_t query(void *context, uint64_t program_id)
+{
+    (void)context;
+    assert(program_id);
+    query_calls++;
+    return query_answer;
+}
+
+static void test_app(void)
+{
+    AppTracker tracker = { 0 };
+    AppSources s = { .launch_pid = 100, .launch_program = 0xA };
+    // Nothing runs: the last launch HEN saw is over, and pm:dmnt is left alone.
+    assert(app_pid(&tracker, &s, query, NULL) == 0 && !query_calls);
+    // A game HEN saw start. HEN losing sight of the launch does not end the game.
+    s.program_id = 0xA;
+    assert(app_pid(&tracker, &s, query, NULL) == 100);
+    s.launch_pid = s.launch_program = 0;
+    assert(app_pid(&tracker, &s, query, NULL) == 100 && !query_calls);
+    // The same game started again between two samples is another process.
+    s.launch_pid = 101, s.launch_program = 0xA;
+    assert(app_pid(&tracker, &s, query, NULL) == 101);
+    // It exits, though the launch status still names it.
+    s.program_id = 0;
+    assert(app_pid(&tracker, &s, query, NULL) == 0);
+    // Another program: the old launch is not its process, the module's registration is.
+    s.program_id = 0xB;
+    s.module_pid = 102, s.module_program = 0xB;
+    assert(app_pid(&tracker, &s, query, NULL) == 102 && !query_calls);
+    // Nobody knows the process: pm:dmnt is asked a few times, no more, and once it answers not again.
+    s = (AppSources){ .program_id = 0xC, .launch_pid = 101, .launch_program = 0xA };
+    for (int i = 0; i < APP_QUERIES_MAX + 3; i++)
+        assert(app_pid(&tracker, &s, query, NULL) == 0);
+    assert(query_calls == APP_QUERIES_MAX);
+    s.program_id = 0xD, query_answer = 103, query_calls = 0;
+    assert(app_pid(&tracker, &s, query, NULL) == 103 && app_pid(&tracker, &s, query, NULL) == 103);
+    assert(query_calls == 1);
+}
+
+static void test_mode(void)
+{
+    // What the console's owner sees in the dock and out of it, without a game.
+    DockPerfStatus s = { .game_op = DOCKPERF_REPORT_PASSTHROUGH, .mode = DockPerfMode_Docked };
+    DockPerfGameMode m = dockperf_game_mode(&s);
+    assert(!m.known && !m.by_dockperf && m.reason == DockPerfReason_None);
+    s.flags = DockPerfStatus_RealKnown | DockPerfStatus_RealDocked;
+    m = dockperf_game_mode(&s);
+    assert(m.known && m.docked && !m.by_dockperf && m.reason == DockPerfReason_None);
+
+    // Told docked in handheld play.
+    const uint32_t hooked = DockPerfStatus_Running | DockPerfStatus_RealKnown | DockPerfStatus_Enabled |
+                            DockPerfStatus_Module | DockPerfStatus_HooksTried | DockPerfStatus_Hooked;
+    s.flags = hooked | DockPerfStatus_Plugged;
+    s.game_op = DOCKPERF_OP_CONSOLE;
+    m = dockperf_game_mode(&s);
+    assert(m.known && m.docked && m.by_dockperf && m.reason == DockPerfReason_None);
+    // Wanted, not delivered: the game still has the real mode, whatever report_op says.
+    s.game_op = DOCKPERF_REPORT_PASSTHROUGH;
+    s.report_op = DOCKPERF_OP_CONSOLE;
+    m = dockperf_game_mode(&s);
+    assert(!m.docked && !m.by_dockperf && m.reason == DockPerfReason_Pending);
+    // Each reason goes before the ones after it.
+    s.flags = hooked;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Unplugged);
+    s.flags |= DockPerfStatus_Failed;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Failed);
+    s.flags |= DockPerfStatus_Hot;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Hot);
+    s.flags &= ~DockPerfStatus_Hooked;
+    s.game_op = DOCKPERF_OP_CONSOLE; // no hook answers: the game does not get it
+    m = dockperf_game_mode(&s);
+    assert(!m.docked && !m.by_dockperf && m.reason == DockPerfReason_Unsupported);
+    s.flags &= ~DockPerfStatus_HooksTried;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Restart);
+    s.flags &= ~DockPerfStatus_Module;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_NoModule);
+    s.flags &= ~DockPerfStatus_Enabled;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Disabled);
+    // In the dock a docked profile has what it wants, and system wants nothing.
+    s.flags |= DockPerfStatus_RealDocked;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_None);
+    s.flags &= ~DockPerfStatus_RealDocked;
+    s.mode = DockPerfMode_System;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_None);
+    // Handheld in the dock: power and heat do not matter.
+    s = (DockPerfStatus){ .flags = hooked | DockPerfStatus_RealDocked | DockPerfStatus_Hot,
+                          .mode = DockPerfMode_Handheld, .game_op = DOCKPERF_OP_HANDHELD };
+    m = dockperf_game_mode(&s);
+    assert(m.known && !m.docked && m.by_dockperf && m.reason == DockPerfReason_None);
+    s.game_op = DOCKPERF_REPORT_PASSTHROUGH;
+    assert(dockperf_game_mode(&s).reason == DockPerfReason_Pending);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof(dir), "%s/dockperf-test-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     assert(mkdtemp(dir));
+    test_app();
+    test_mode();
     test_config();
     test_seen();
     test_exceptions();
@@ -511,6 +611,6 @@ int main(void)
     test_hold();
     test_log();
     rmdir(dir);
-    puts("dockperf host checks passed: config, seen, exceptions, policy, hold, log.");
+    puts("dockperf host checks passed: app, mode, config, seen, exceptions, policy, hold, log.");
     return 0;
 }

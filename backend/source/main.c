@@ -16,6 +16,7 @@
 #include <kaihen.h>
 #include <kaihen/plugin.h>
 
+#include "app.h"
 #include "config.h"
 #include "exceptions.h"
 #include "hold.h"
@@ -23,13 +24,12 @@
 #include "policy.h"
 #include "seen.h"
 
-#define BACKEND_VERSION 2
+#define BACKEND_VERSION 4
 #define CONFIG_PATH "sdmc:/kaihen/config/dockperf.ini"
 #define SEEN_PATH "sdmc:/kaihen/config/dockperf-seen.ini"
 #define LOG_PATH "sdmc:/kaihen/logs/dockperf.log"
 #define MODULE_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/core.nso"
 #define EXCEPTIONS_PATH "sdmc:" DOCKPERF_MODULE_FOLDER "/exceptions.txt"
-#define NO_APPLICATION_RESULT 0x20f
 #define HEARTBEAT_MS 60000u
 #define MAX_MODULES 16
 
@@ -55,10 +55,10 @@ typedef struct {
 } Connection;
 
 typedef struct {
-    Connection firmware, pmdmnt, pdm, psm, apm, clocks, ts, soc_sensor, ldr, ro, modules;
+    Connection firmware, pdm, psm, apm, clocks, ts, soc_sensor, ldr, ro, hen, modules;
     TsSession soc_session;
     Service ro_service;
-    Service modules_session; // HEN's: games get the module folder while it is open
+    Service hen_session; // games get the module folder while it is open
     ClkrstSession clock_session[ClockCount];
     Connection clock[ClockCount];
 } Services;
@@ -76,6 +76,7 @@ typedef struct {
     u32 module_version;
     ReportState report;
     DockPerfMailboxCommand command; // what the module should report now
+    u8 game_op, game_perf;          // what it was last given, once registered
     bool report_pending;            // the module sent a report the log has not shown
     DockPerfModuleReport module_report;
     bool registration_logged;
@@ -129,30 +130,32 @@ static Result initialize_ro(void)
     return kaihenOpenProcessMemoryService(&shared.services->ro_service);
 }
 
-// Has kaiHEN add the module folder to the games that start from now on, until this session closes:
+static Result initialize_hen(void)
+{
+    Service ro;
+    Result rc = smGetService(&ro, "ldr:ro");
+    if (R_FAILED(rc))
+        return rc;
+    rc = kaihenAttachProcess(&ro);
+    if (R_SUCCEEDED(rc))
+        rc = kaihenOpenHomebrewSession(&ro, &shared.services->hen_session);
+    serviceClose(&ro);
+    return rc;
+}
+
+// Has kaiHEN add the module folder to the games that start from now on, until the HEN session closes:
 // every game that loads kaiHEN's attach module (all of them, unless kaihen.ini says otherwise) but those
 // in exceptions.txt. Not without the line there that keeps the module out of the game that starts Kaihen.
 // Just after a restart HEN may still hold the last run's folder (AlreadyInitialized): the main loop
 // tries again at the next sample.
 static Result initialize_modules(void)
 {
+    if (!shared.services->hen.open)
+        return shared.services->hen.result;
     if (!exceptions_ensure(EXCEPTIONS_PATH, DOCKPERF_LAUNCHER_ID, DOCKPERF_LAUNCHER_NOTE))
         return ResultIo;
-    Service ro, *hen = &shared.services->modules_session;
-    Result rc = smGetService(&ro, "ldr:ro");
-    if (R_FAILED(rc))
-        return rc;
-    rc = kaihenAttachProcess(&ro);
-    if (R_SUCCEEDED(rc))
-        rc = kaihenOpenHomebrewSession(&ro, hen);
-    serviceClose(&ro);
-    if (R_FAILED(rc))
-        return rc;
     static const HenGameModuleFolder folder = { .path = DOCKPERF_MODULE_FOLDER };
-    rc = henAddGameModules(hen, &folder);
-    if (R_FAILED(rc))
-        serviceClose(hen);
-    return rc;
+    return henAddGameModules(&shared.services->hen_session, &folder);
 }
 
 static void disconnect_services(Services *services)
@@ -168,8 +171,8 @@ static void disconnect_services(Services *services)
         tsExit();
     if (services->clocks.open)
         clkrstExit();
-    if (services->modules.open)
-        serviceClose(&services->modules_session);
+    if (services->hen.open)
+        serviceClose(&services->hen_session);
     if (services->ro.open)
         serviceClose(&services->ro_service);
     if (services->ldr.open)
@@ -180,11 +183,9 @@ static void disconnect_services(Services *services)
         psmExit();
     if (services->pdm.open)
         pdmqryExit();
-    if (services->pmdmnt.open)
-        pmdmntExit();
     services->soc_sensor.open = services->ts.open = services->clocks.open = services->ro.open = false;
     services->ldr.open = services->apm.open = services->psm.open = services->pdm.open = false;
-    services->pmdmnt.open = services->modules.open = false;
+    services->hen.open = services->modules.open = false;
 }
 
 static const PcvModuleId clock_modules[ClockCount] = { PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC };
@@ -402,6 +403,58 @@ static bool set_command(Launch *launch, u8 op, u8 perf, u8 notify)
     return true;
 }
 
+//----------------------------------------------------------------------------- the application
+
+// app_pid's last resort. The session is given back at once (see app.h).
+static u64 query_application(void *context, u64 program_id)
+{
+    (void)context;
+    u64 pid = 0, program = 0;
+    if (R_FAILED(pmdmntInitialize()))
+        return 0;
+    if (R_FAILED(pmdmntGetApplicationProcessId(&pid)) || R_FAILED(pmdmntGetProgramId(&program, pid)) ||
+        program != program_id)
+        pid = 0;
+    pmdmntExit();
+    return pid;
+}
+
+// The running application's process ID, 0 for none. *program_id is what HEN says runs, known even
+// when its process is not.
+static u64 find_application(Services *services, u64 *program_id)
+{
+    static AppTracker tracker;
+    AppSources sources = { .program_id = pluginRunningApplication() };
+    HenApplicationLaunchStatus launch;
+    if (services->hen.open && R_SUCCEEDED(henGetApplicationLaunchStatus(&services->hen_session, &launch))) {
+        sources.launch_pid = launch.process_id;
+        sources.launch_program = launch.program_id;
+    }
+    mutexLock(&shared.lock);
+    if (shared.launch.registered) {
+        sources.module_pid = shared.launch.pid;
+        sources.module_program = shared.launch.program_id;
+    }
+    mutexUnlock(&shared.lock);
+    *program_id = sources.program_id;
+    return app_pid(&tracker, &sources, query_application, NULL);
+}
+
+// The program of a game that registers: from its process, which RO has since the module opened ldr:ro.
+// HEN's word on what runs can be half a second old.
+static u64 registering_program(Services *services, u64 pid)
+{
+    Handle process = INVALID_HANDLE;
+    u64 program_id = 0;
+    if (services->ro.open &&
+        R_SUCCEEDED(kaihenGetApplicationProcess(&services->ro_service, pid, &process))) {
+        if (R_FAILED(svcGetInfo(&program_id, InfoType_ProgramId, process, 0)))
+            program_id = 0;
+        svcCloseHandle(process);
+    }
+    return program_id ? program_id : pluginRunningApplication();
+}
+
 //----------------------------------------------------------------------------- IPC
 
 // The lock is held. A new launch seen first by the handler or the loop starts clean.
@@ -427,9 +480,7 @@ static Result handle_register(const void *input, size_t input_size, void *output
     Result ldr_rc = ResultNotFound;
     if (shared.services->ldr.open)
         ldr_rc = ldrDmntGetProcessModuleInfo(request.process_id, modules, MAX_MODULES, &count);
-    u64 program_id = 0;
-    if (shared.services->pmdmnt.open && R_FAILED(pmdmntGetProgramId(&program_id, request.process_id)))
-        program_id = 0;
+    const u64 program_id = registering_program(shared.services, request.process_id);
 
     mutexLock(&shared.lock);
     Launch *launch = &shared.launch;
@@ -457,6 +508,8 @@ static Result handle_register(const void *input, size_t input_size, void *output
     u8 op, perf;
     policy_report(&launch->report, &report, &op, &perf);
     set_command(launch, op, perf, profile.notify);
+    launch->game_op = op;
+    launch->game_perf = perf;
 
     DockPerfModuleReply reply = {
         .protocol = DOCKPERF_PROTOCOL_VERSION,
@@ -832,13 +885,13 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
                 fprintf(log, "t_ms=%" PRIu64 " firmware_packed=0x%08" PRIx32 "\n", (uint64_t)elapsed_ms,
                         (uint32_t)hosversionGet());
         }
-        connect_service(&services->pmdmnt, pmdmntInitialize, "pm_dmnt", log, elapsed_ms);
         connect_service(&services->pdm, pdmqryInitialize, "pdm_qry", log, elapsed_ms);
         connect_service(&services->psm, psmInitialize, "psm", log, elapsed_ms);
         connect_service(&services->apm, apmInitialize, "apm", log, elapsed_ms);
         connect_service(&services->clocks, clkrstInitialize, "clkrst", log, elapsed_ms);
         connect_service(&services->ldr, ldrDmntInitialize, "ldr_dmnt", log, elapsed_ms);
         connect_service(&services->ro, initialize_ro, "ro_dmnt", log, elapsed_ms);
+        connect_service(&services->hen, initialize_hen, "hen", log, elapsed_ms);
         // A kaiHEN before 1.0.0 does not have the command, and will not get it while this runs.
         if (services->modules.result != KAIHEN_RESULT_UNKNOWN_COMMAND)
             connect_service(&services->modules, initialize_modules, "game_modules", log, elapsed_ms);
@@ -849,18 +902,19 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         mutexUnlock(&shared.lock);
 
         // The application, and a new launch.
-        u64 pid = 0, program_id = 0;
-        Result pid_rc = services->pmdmnt.open ? pmdmntGetApplicationProcessId(&pid) : services->pmdmnt.result;
-        if (pid_rc == NO_APPLICATION_RESULT || R_FAILED(pid_rc))
-            pid = 0;
-        if (pid && R_FAILED(pmdmntGetProgramId(&program_id, pid)))
-            program_id = 0;
+        u64 running = 0;
+        const u64 pid = find_application(services, &running);
+        const u64 program_id = pid ? running : 0;
         if (pid != last_pid) {
             if (last_pid)
                 fprintf(log, "t_ms=%" PRIu64 " exit pid=%" PRIu64 "\n", (uint64_t)elapsed_ms, (uint64_t)last_pid);
             mutexLock(&shared.lock);
-            begin_launch(&shared.launch, pid);
-            shared.launch.program_id = program_id;
+            // HEN reports an exit up to half a second late: the next game's module may have registered
+            // by then, and its launch stays.
+            if (pid || shared.launch.pid == last_pid) {
+                begin_launch(&shared.launch, pid);
+                shared.launch.program_id = program_id;
+            }
             Launch snapshot = shared.launch;
             mutexUnlock(&shared.lock);
             if (pid) {
@@ -888,8 +942,8 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         fprintf(out, "t_ms=%" PRIu64 " gap_ms=%" PRIu64, (uint64_t)elapsed_ms, (uint64_t)(elapsed_ms - previous_ms));
         if (pid)
             fprintf(out, " pid=%" PRIu64, (uint64_t)pid);
-        else if (R_FAILED(pid_rc) && pid_rc != NO_APPLICATION_RESULT)
-            fprintf(out, " pid_rc=0x%08" PRIx32, (uint32_t)pid_rc);
+        else if (running)
+            fprintf(out, " pid=unknown program=%016" PRIX64, (uint64_t)running);
         const bool focus = pid && read_focus(out, services, program_id);
         const bool plugged = read_power(out, &services->psm);
         ApmPerformanceMode apm_mode = ApmPerformanceMode_Invalid;
@@ -967,13 +1021,20 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
         shared.launch.report_pending = false;
         const bool registration_new = launch.registered && !launch.registration_logged;
         shared.launch.registration_logged |= launch.registered;
+        // The module counts the game's modules only when it hooks them.
+        const bool hooks_tried = launch.registered && launch.module_report.modules;
+        const bool hooked = hooks_tried && (launch.module_report.done_mask & DOCKPERF_MODE_HOOKS);
         shared.status = (DockPerfStatus){
             .program_id = program_id, .cpu_hz = now[ClockCpu], .gpu_hz = now[ClockGpu], .mem_hz = now[ClockMem],
             .soc_mc = soc_mc,
             .flags = (pid ? DockPerfStatus_Running : 0) | (focus ? DockPerfStatus_Focus : 0) |
                      (plugged ? DockPerfStatus_Plugged : 0) | (real_docked ? DockPerfStatus_RealDocked : 0) |
                      (hold.holding ? DockPerfStatus_Holding : 0) | (hold.hot ? DockPerfStatus_Hot : 0) |
-                     (hold.failed ? DockPerfStatus_Failed : 0) | (launch.registered ? DockPerfStatus_Module : 0),
+                     (hold.failed ? DockPerfStatus_Failed : 0) | (launch.registered ? DockPerfStatus_Module : 0) |
+                     (real_known ? DockPerfStatus_RealKnown : 0) | (enabled ? DockPerfStatus_Enabled : 0) |
+                     (hooks_tried ? DockPerfStatus_HooksTried : 0) | (hooked ? DockPerfStatus_Hooked : 0),
+            .game_op = hooked ? launch.game_op : DOCKPERF_REPORT_PASSTHROUGH,
+            .game_perf = hooked ? launch.game_perf : DOCKPERF_REPORT_PASSTHROUGH,
             .report_op = op, .report_perf = perf, .mode = profile.mode, .source = source,
             .modules_rc = services->modules.result,
         };
@@ -1003,9 +1064,21 @@ static void run(LogSink *sink, Services *services, Handle exit_event)
                     r->modules, r->found_mask, r->done_mask, r->failed_mask, r->method_mask, r->slots, r->last_rc);
             event = true;
         }
-        if (pid)
+        if (pid) {
             event |= mailbox_sync(out, services, &link, &launch);
-        else if (link.pid)
+            if (launch.registered && link.written_seq == launch.command.seq) {
+                mutexLock(&shared.lock);
+                if (shared.launch.pid == pid) {
+                    shared.launch.game_op = launch.command.report_op;
+                    shared.launch.game_perf = launch.command.report_perf;
+                    if (hooked) {
+                        shared.status.game_op = shared.launch.game_op;
+                        shared.status.game_perf = shared.launch.game_perf;
+                    }
+                }
+                mutexUnlock(&shared.lock);
+            }
+        } else if (link.pid)
             mailbox_close(&link);
         fputc('\n', out);
         if (line) {

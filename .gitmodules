@@ -1,3 +1,6 @@
 [submodule "third_party/kaihen"]
 	path = third_party/kaihen
 	url = https://github.com/ouncebrew/kaihen.git
+[submodule "third_party/libultrahand"]
+	path = third_party/libultrahand
+	url = https://github.com/ppkantorski/libultrahand.git

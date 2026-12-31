@@ -2,3 +2,6 @@
 /hook/build/
 /ui/build/
 /dist/
+/overlay/build_switch2/
+/overlay/out/
+/overlay/dockperf.*
