@@ -523,9 +523,17 @@ static void draw_module(void)
         printf("[ Restore kaiHEN's module ]\x1b[0m\n");
     }
     const int global = kaihen_ini_global_attach(app.kaihen_ini);
-    printf("kaihen.ini  [modules] attach = %d%s%s\n\n", global,
+    printf("kaihen.ini  [modules] attach = %d%s%s\n", global,
            kaihen_ini_global_attach_setting(app.kaihen_ini) < 0 ? " (kaiHEN's default)" : "",
            global ? "" : ": only games with attach = 1 of their own load modules");
+    // DockPerf before 0.5.0 needed attach = 0. It must stay while the old module is in place: without it
+    // that module loads in the game that starts Kaihen.
+    if (!global && app.module.attach == AttachDockPerf)
+        printf("            \x1b[33mLeave it so until kaiHEN's module is back in place.\x1b[0m\n");
+    else if (!global && app.module.attach == AttachKaihen)
+        printf("            \x1b[33mDockPerf no longer needs attach = 0. To let every game load the module,\n"
+               "            take that line out of the file, then reload HEN on the Plugins page.\x1b[0m\n");
+    printf("\n");
     if (!app.exceptions)
         printf("\x1b[31mexceptions.txt cannot be read: save it as plain text (UTF-8).\x1b[0m\n");
 

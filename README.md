@@ -123,7 +123,7 @@ Your settings and the list of games seen are kept.
    and the `[game.<program ID>]` sections), or the file if it has nothing else: every game then loads the
    module, and the whitelist is not needed. **Only after step 4**: the old module must not load in the
    game that starts Kaihen. Reload HEN on the Plugins page, or reboot. Left as it is, the file goes on
-   limiting the module to the games it lists.
+   limiting the module to the games it lists. The Module page says which of the two steps is next.
 
 If Restore finds no `subsdk.kaihen`, copy `kaihen/bin/attach/subsdk` from kaiHEN's release.
 
